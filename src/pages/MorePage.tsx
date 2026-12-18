@@ -182,7 +182,7 @@ export const MorePage: React.FC = () => {
             onClick={() => navigate('/quran')}
           />
           <ListRow
-            title="عن القارئ الشيخ فريد حسين"
+            title="عن القارئ فريد حسين"
             subtitle="السيرة الذاتية والقنوات الرسمية"
             leading={<Clock className="w-5 h-5 text-[var(--primary)]" />}
             onClick={() => navigate('/about')}

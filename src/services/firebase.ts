@@ -79,21 +79,177 @@ export const storage = getStorage(app);
 
 const googleProvider = new GoogleAuthProvider();
 
+export const BOOTSTRAP_OWNER_EMAIL = 'iso84268e@gmail.com';
+const MAKER_CONFIG_CACHE_KEY = 'fareed_maker_config_cache_v1';
+
 export const DEFAULT_MAKER_CONFIG: AppMakerConfig = {
   makerTitle: 'بقلم إسلام رمضان',
   makerName: 'إسلام رمضان',
   copyrightText: '© ٢٠٢٦ — جميع الحقوق محفوظة',
-  introCreditSubtext: 'تطبيق تلاوات القارئ فريد حسين',
+  introCreditSubtext: 'تلاوات خاشعة برواية حفص عن عاصم',
+  dedicationEnabled: true,
+  dedicationText: 'على روح خال القارئ',
+  dedicationSubtext:
+    'اللهم ارحم خالي واغفر له، واجعل القرآن شفيعًا له، وبارك في أبي وأمي، واجزهما عني خير الجزاء، فقد كانا بعد فضل الله سببًا في تعليمي كتابه. 🤍',
+  dedicationDurationMs: 3600,
+  dedicationSubtextDurationMs: 6400,
+  dedicationSubtextHoldMs: 1400,
+  penWriteDurationMs: 4600,
+  makerHoldDurationMs: 700,
+  makerSlideDurationMs: 1350,
+  reciterDurationMs: 4400,
   channels: [],
   updatedAt: 0,
 };
 
+function readCachedMakerConfig(): AppMakerConfig {
+  try {
+    const raw = localStorage.getItem(MAKER_CONFIG_CACHE_KEY);
+    if (!raw) return DEFAULT_MAKER_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<AppMakerConfig>;
+    return normalizeMakerConfig(parsed);
+  } catch {
+    return DEFAULT_MAKER_CONFIG;
+  }
+}
+
+export function cacheMakerConfig(config: AppMakerConfig): void {
+  try {
+    localStorage.setItem(MAKER_CONFIG_CACHE_KEY, JSON.stringify(config));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function normalizeMakerConfig(data: Partial<AppMakerConfig>): AppMakerConfig {
+  const rawTitle = data.makerTitle || '';
+  const normalizedTitle =
+    !rawTitle || /\u0635\u064E?\u0646\u0652?\u0639\u064E?\u0629/.test(rawTitle)
+      ? DEFAULT_MAKER_CONFIG.makerTitle
+      : rawTitle;
+  const clampMs = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === 'number' && Number.isFinite(v)
+      ? Math.max(min, Math.min(max, Math.round(v)))
+      : fallback;
+
+  return {
+    ...DEFAULT_MAKER_CONFIG,
+    ...data,
+    makerTitle: normalizedTitle,
+    dedicationEnabled:
+      typeof data.dedicationEnabled === 'boolean'
+        ? data.dedicationEnabled
+        : DEFAULT_MAKER_CONFIG.dedicationEnabled,
+    dedicationText:
+      typeof data.dedicationText === 'string'
+        ? data.dedicationText
+        : DEFAULT_MAKER_CONFIG.dedicationText,
+    dedicationSubtext:
+      typeof data.dedicationSubtext === 'string'
+        ? data.dedicationSubtext
+        : DEFAULT_MAKER_CONFIG.dedicationSubtext,
+    dedicationDurationMs: clampMs(
+      data.dedicationDurationMs,
+      DEFAULT_MAKER_CONFIG.dedicationDurationMs!,
+      800,
+      12000
+    ),
+    dedicationSubtextDurationMs: clampMs(
+      data.dedicationSubtextDurationMs,
+      DEFAULT_MAKER_CONFIG.dedicationSubtextDurationMs!,
+      1200,
+      20000
+    ),
+    dedicationSubtextHoldMs: clampMs(
+      data.dedicationSubtextHoldMs,
+      DEFAULT_MAKER_CONFIG.dedicationSubtextHoldMs!,
+      400,
+      8000
+    ),
+    penWriteDurationMs: clampMs(
+      data.penWriteDurationMs,
+      DEFAULT_MAKER_CONFIG.penWriteDurationMs!,
+      600,
+      8000
+    ),
+    makerHoldDurationMs: clampMs(
+      data.makerHoldDurationMs,
+      DEFAULT_MAKER_CONFIG.makerHoldDurationMs!,
+      400,
+      8000
+    ),
+    makerSlideDurationMs: clampMs(
+      data.makerSlideDurationMs,
+      DEFAULT_MAKER_CONFIG.makerSlideDurationMs!,
+      350,
+      3000
+    ),
+    reciterDurationMs: clampMs(
+      data.reciterDurationMs,
+      DEFAULT_MAKER_CONFIG.reciterDurationMs!,
+      800,
+      12000
+    ),
+    channels: Array.isArray(data.channels)
+      ? [...data.channels].sort((a, b) => a.order - b.order)
+      : [],
+  };
+}
+
+const RECITER_PROFILE_CACHE_KEY = 'fareed_reciter_profile_cache_v1';
+
 export const DEFAULT_RECITER_PROFILE: ReciterProfile = {
-  name: 'الشيخ فريد حسين',
+  name: 'القارئ فريد حسين',
   bio: 'قارئ لكتاب الله الكريم برواية حفص عن عاصم من طريق الشاطبية، يتميز بتلاواته الخاشعة الندية وتجويده المتقن.',
   avatarUrl: `${import.meta.env.BASE_URL || '/'}assets/images/reciter-portrait-512.webp`,
+  portraitFocalPoint: { x: 50, y: 20 },
   socialLinks: {},
 };
+
+export function normalizeReciterProfile(data?: Partial<ReciterProfile>): ReciterProfile {
+  const rawName = (data?.name || '').trim();
+  const normalizedName = !rawName
+    ? DEFAULT_RECITER_PROFILE.name
+    : rawName
+        .replace(/القارئ\s+الشيخ\s+/g, 'القارئ ')
+        .replace(/^الشيخ\s+/, 'القارئ ');
+  return {
+    ...DEFAULT_RECITER_PROFILE,
+    ...data,
+    name: normalizedName,
+    portraitFocalPoint: {
+      x:
+        typeof data?.portraitFocalPoint?.x === 'number' &&
+        Number.isFinite(data.portraitFocalPoint.x)
+          ? Math.max(0, Math.min(100, Math.round(data.portraitFocalPoint.x)))
+          : 50,
+      y:
+        typeof data?.portraitFocalPoint?.y === 'number' &&
+        Number.isFinite(data.portraitFocalPoint.y)
+          ? Math.max(0, Math.min(100, Math.round(data.portraitFocalPoint.y)))
+          : 20,
+    },
+    socialLinks: { ...(data?.socialLinks || {}) },
+  };
+}
+
+export function cacheReciterProfile(profile: ReciterProfile): void {
+  try {
+    localStorage.setItem(RECITER_PROFILE_CACHE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function readCachedReciterProfile(): ReciterProfile {
+  try {
+    const raw = localStorage.getItem(RECITER_PROFILE_CACHE_KEY);
+    if (!raw) return DEFAULT_RECITER_PROFILE;
+    return normalizeReciterProfile(JSON.parse(raw) as Partial<ReciterProfile>);
+  } catch {
+    return DEFAULT_RECITER_PROFILE;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -120,11 +276,18 @@ export function handleFirestoreError(
 }
 
 /**
- * Resolves the user's effective role strictly from Firebase Auth Custom Claims
- * or protected Firestore `roles/{uid}` / `users/{uid}` documents.
- * Never checks hardcoded emails in client code.
+ * Resolves the user's effective role from verified bootstrap owner email,
+ * Firebase Auth Custom Claims, or protected Firestore `roles/{uid}` documents.
+ * All writes remain strictly enforced by `firestore.rules` and `storage.rules`.
  */
 export async function resolveUserRole(user: User): Promise<UserRole> {
+  if (
+    user.emailVerified === true &&
+    user.email?.toLowerCase() === BOOTSTRAP_OWNER_EMAIL
+  ) {
+    return 'owner';
+  }
+
   try {
     const tokenResult = await user.getIdTokenResult();
     const claimRole = tokenResult.claims?.role;
@@ -148,11 +311,38 @@ export async function resolveUserRole(user: User): Promise<UserRole> {
   return 'listener';
 }
 
-export async function ensureUserProfile(user: User): Promise<UserProfile> {
+const PLACEHOLDER_USER_NAME = 'مستخدم كريم';
+
+export function deriveDisplayName(
+  rawName?: string | null,
+  email?: string | null,
+  fallbackName?: string | null
+): string {
+  const candidates = [rawName, fallbackName];
+  for (const c of candidates) {
+    const trimmed = (c || '').trim();
+    if (trimmed && trimmed !== PLACEHOLDER_USER_NAME) {
+      return trimmed;
+    }
+  }
+  const emailPrefix = (email || '').split('@')[0]?.trim();
+  if (emailPrefix) {
+    return emailPrefix;
+  }
+  return PLACEHOLDER_USER_NAME;
+}
+
+export async function ensureUserProfile(
+  user: User,
+  explicitDisplayName?: string
+): Promise<UserProfile> {
   const userRef = doc(db, 'users', user.uid);
   const resolvedRole = await resolveUserRole(user);
-
   const providerId = user.providerData?.[0]?.providerId;
+  const preferredName = deriveDisplayName(
+    explicitDisplayName || user.displayName,
+    user.email
+  );
 
   try {
     const snap = await getDoc(userRef);
@@ -164,11 +354,28 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
           : existing.role === 'reader' || existing.role === 'owner'
             ? existing.role
             : 'listener';
+      const nextName = deriveDisplayName(
+        explicitDisplayName || user.displayName,
+        user.email,
+        existing.displayName
+      );
+      const needsNameBackfill =
+        nextName !== PLACEHOLDER_USER_NAME &&
+        (!existing.displayName || existing.displayName === PLACEHOLDER_USER_NAME);
+
+      if (needsNameBackfill || (!existing.email && user.email)) {
+        await updateDoc(userRef, {
+          displayName: nextName,
+          ...(user.email ? { email: user.email } : {}),
+          ...(user.photoURL ? { photoURL: user.photoURL } : {}),
+        }).catch(() => {});
+      }
+
       return {
         ...existing,
         uid: user.uid,
-        email: user.email,
-        displayName: user.displayName || existing.displayName,
+        email: user.email || existing.email,
+        displayName: nextName,
         photoURL: user.photoURL || existing.photoURL,
         role: effectiveRole,
         emailVerified: user.emailVerified,
@@ -179,7 +386,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     const newProfile: UserProfile = {
       uid: user.uid,
       email: user.email,
-      displayName: user.displayName || 'مستخدم كريم',
+      displayName: preferredName,
       photoURL: user.photoURL,
       role: 'listener',
       createdAt: Date.now(),
@@ -195,13 +402,73 @@ export async function ensureUserProfile(user: User): Promise<UserProfile> {
     return {
       uid: user.uid,
       email: user.email,
-      displayName: user.displayName || 'مستخدم كريم',
+      displayName: preferredName,
       photoURL: user.photoURL,
       role: resolvedRole,
       emailVerified: user.emailVerified,
       providerId,
     };
   }
+}
+
+export async function setUserReaderRole(params: {
+  targetUid: string;
+  targetEmail?: string | null;
+  targetName?: string | null;
+  nextRole: 'reader' | 'listener';
+  actorUid: string;
+}): Promise<void> {
+  const { targetUid, targetEmail, targetName, nextRole, actorUid } = params;
+  const now = Date.now();
+  await setDoc(
+    doc(db, 'roles', targetUid),
+    {
+      uid: targetUid,
+      role: nextRole,
+      updatedAt: now,
+      updatedBy: actorUid,
+    },
+    { merge: true }
+  );
+  await setDoc(
+    doc(db, 'users', targetUid),
+    {
+      uid: targetUid,
+      role: nextRole,
+      ...(targetEmail ? { email: targetEmail } : {}),
+      ...(targetName ? { displayName: targetName } : {}),
+      updatedAt: now,
+    },
+    { merge: true }
+  ).catch(() => {});
+  await appendAuditLog({
+    actorUid,
+    action: nextRole === 'reader' ? 'PROMOTE_READER' : 'DEMOTE_LISTENER',
+    target: `roles/${targetUid}`,
+    summary:
+      nextRole === 'reader'
+        ? `ترقية ${targetName || targetEmail || targetUid} إلى صلاحية القارئ`
+        : `إعادة ${targetName || targetEmail || targetUid} إلى صلاحية مستمع`,
+  });
+}
+
+export async function updateUserDisplayNameByOwner(
+  targetUid: string,
+  displayName: string,
+  actorUid: string
+): Promise<void> {
+  const cleanName = displayName.trim();
+  if (!cleanName) throw new Error('الاسم لا يمكن أن يكون فارغًا.');
+  await updateDoc(doc(db, 'users', targetUid), {
+    displayName: cleanName,
+    updatedAt: Date.now(),
+  });
+  await appendAuditLog({
+    actorUid,
+    action: 'UPDATE_USER_NAME',
+    target: `users/${targetUid}`,
+    summary: `تحديث اسم المستخدم إلى ${cleanName}`,
+  });
 }
 
 export const loginWithGoogle = async () => {
@@ -226,10 +493,11 @@ export const registerWithEmail = async (
   password: string,
   displayName: string
 ) => {
+  const cleanName = deriveDisplayName(displayName, email);
   const result = await createUserWithEmailAndPassword(auth, email, password);
-  await updateProfile(result.user, { displayName });
+  await updateProfile(result.user, { displayName: cleanName });
   await sendEmailVerification(result.user).catch(() => {});
-  return ensureUserProfile(result.user);
+  return ensureUserProfile(result.user, cleanName);
 };
 
 export const resendCurrentUserVerification = async () => {
@@ -293,43 +561,52 @@ export function subscribeToRecitations(
 }
 
 export function subscribeToReciterProfile(onData: (profile: ReciterProfile) => void) {
+  onData(readCachedReciterProfile());
   return onSnapshot(
     doc(db, 'settings', 'reciterProfile'),
     (snap) => {
       if (snap.exists()) {
-        onData({ ...DEFAULT_RECITER_PROFILE, ...(snap.data() as Partial<ReciterProfile>) });
+        const normalized = normalizeReciterProfile(snap.data() as Partial<ReciterProfile>);
+        cacheReciterProfile(normalized);
+        onData(normalized);
       } else {
-        onData(DEFAULT_RECITER_PROFILE);
+        onData(readCachedReciterProfile());
       }
     },
-    () => onData(DEFAULT_RECITER_PROFILE)
+    () => onData(readCachedReciterProfile())
   );
 }
 
+export async function saveReciterProfile(
+  profile: ReciterProfile,
+  actorUid: string
+): Promise<ReciterProfile> {
+  const normalized = normalizeReciterProfile(profile);
+  cacheReciterProfile(normalized);
+  await setDoc(doc(db, 'settings', 'reciterProfile'), normalized, { merge: true });
+  await appendAuditLog({
+    actorUid,
+    action: 'UPDATE_RECITER_PROFILE',
+    target: 'settings/reciterProfile',
+    summary: `تحديث صورة وسيرة القارئ (${normalized.name})`,
+  });
+  return normalized;
+}
+
 export function subscribeToMakerConfig(onData: (config: AppMakerConfig) => void) {
+  onData(readCachedMakerConfig());
   return onSnapshot(
     doc(db, 'appConfig', 'maker'),
     (snap) => {
       if (snap.exists()) {
-        const data = snap.data() as Partial<AppMakerConfig>;
-        const rawTitle = data.makerTitle || '';
-        const normalizedTitle =
-          !rawTitle || /\u0635\u064E?\u0646\u0652?\u0639\u064E?\u0629/.test(rawTitle)
-            ? DEFAULT_MAKER_CONFIG.makerTitle
-            : rawTitle;
-        onData({
-          ...DEFAULT_MAKER_CONFIG,
-          ...data,
-          makerTitle: normalizedTitle,
-          channels: Array.isArray(data.channels)
-            ? [...data.channels].sort((a, b) => a.order - b.order)
-            : [],
-        });
+        const normalized = normalizeMakerConfig(snap.data() as Partial<AppMakerConfig>);
+        cacheMakerConfig(normalized);
+        onData(normalized);
       } else {
-        onData(DEFAULT_MAKER_CONFIG);
+        onData(readCachedMakerConfig());
       }
     },
-    () => onData(DEFAULT_MAKER_CONFIG)
+    () => onData(readCachedMakerConfig())
   );
 }
 
@@ -337,16 +614,17 @@ export async function saveMakerConfig(
   config: AppMakerConfig,
   actorUid: string
 ): Promise<void> {
-  const payload: AppMakerConfig = {
+  const payload = normalizeMakerConfig({
     ...config,
     updatedAt: Date.now(),
-  };
+  });
+  cacheMakerConfig(payload);
   await setDoc(doc(db, 'appConfig', 'maker'), payload);
   await appendAuditLog({
     actorUid,
     action: 'UPDATE_MAKER_CONFIG',
     target: 'appConfig/maker',
-    summary: `تحديث بطاقة الصانع وقنوات التواصل (${payload.channels.length} قنوات)`,
+    summary: `تحديث بطاقة الصانع والافتتاحية (${payload.channels.length} قنوات)`,
   });
 }
 
@@ -424,6 +702,39 @@ export async function uploadAudioToStorage(
   const storageRef = ref(storage, storagePath);
   const uploadTask = uploadBytesResumable(storageRef, file, {
     contentType: file.type || 'audio/mpeg',
+  });
+
+  return new Promise((resolve, reject) => {
+    uploadTask.on(
+      'state_changed',
+      (snapshot) => {
+        const pct = snapshot.totalBytes
+          ? Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100)
+          : 0;
+        onProgress?.(pct);
+      },
+      (err) => reject(err),
+      async () => {
+        try {
+          const url = await getDownloadURL(uploadTask.snapshot.ref);
+          resolve(url);
+        } catch (err) {
+          reject(err);
+        }
+      }
+    );
+  });
+}
+
+export async function uploadReciterImageToStorage(
+  file: Blob,
+  ext = 'webp',
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  const safeExt = ext.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'webp';
+  const storageRef = ref(storage, `reciter/portrait-${Date.now()}.${safeExt}`);
+  const uploadTask = uploadBytesResumable(storageRef, file, {
+    contentType: file.type || `image/${safeExt}`,
   });
 
   return new Promise((resolve, reject) => {

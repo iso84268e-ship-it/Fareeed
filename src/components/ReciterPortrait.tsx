@@ -5,6 +5,7 @@ interface ReciterPortraitProps {
   alt?: string;
   size?: 'sm' | 'md' | 'hero';
   fadeToSurface?: boolean;
+  fadeTarget?: 'canvas' | 'surface';
   className?: string;
   imgClassName?: string;
   focalPoint?: { x: number; y: number };
@@ -12,9 +13,10 @@ interface ReciterPortraitProps {
 
 export const ReciterPortrait: React.FC<ReciterPortraitProps> = ({
   src,
-  alt = 'القارئ الشيخ فريد حسين',
+  alt = 'القارئ فريد حسين',
   size = 'md',
   fadeToSurface = false,
+  fadeTarget = 'canvas',
   className = '',
   imgClassName = '',
   focalPoint = { x: 50, y: 20 },
@@ -27,7 +29,9 @@ export const ReciterPortrait: React.FC<ReciterPortraitProps> = ({
     setLocalFailed(false);
   }, [src]);
 
-  const isCustomRemote = Boolean(src && /^https?:\/\//i.test(src) && !remoteFailed);
+  const isCustomRemote = Boolean(
+    src && /^(https?:\/\/|data:image\/|blob:)/i.test(src) && !remoteFailed
+  );
   const preferredDim = size === 'hero' ? '1024' : size === 'md' ? '512' : '256';
   const base = import.meta.env.BASE_URL || '/';
   const avifSrc = `${base}assets/images/reciter-portrait-${preferredDim}.avif`;
@@ -39,7 +43,7 @@ export const ReciterPortrait: React.FC<ReciterPortraitProps> = ({
   if (localFailed) {
     return (
       <div
-        className={`flex items-center justify-center bg-[var(--bg-elevated)] text-[var(--accent-primary)] ${className}`}
+        className={`flex items-center justify-center bg-[var(--surface-2)] text-[var(--primary)] ${className}`}
         aria-label={alt}
       >
         <svg viewBox="0 0 64 64" className="w-1/2 h-1/2" fill="none" aria-hidden="true">
@@ -49,6 +53,11 @@ export const ReciterPortrait: React.FC<ReciterPortraitProps> = ({
       </div>
     );
   }
+
+  const sideFadeClass =
+    fadeTarget === 'surface' ? 'portrait-surface-side-fade' : 'portrait-side-fade';
+  const bottomFadeClass =
+    fadeTarget === 'surface' ? 'portrait-surface-fade' : 'portrait-theme-fade';
 
   return (
     <div className={`relative overflow-hidden ${className}`}>
@@ -80,8 +89,8 @@ export const ReciterPortrait: React.FC<ReciterPortraitProps> = ({
 
       {fadeToSurface && (
         <>
-          <div className="pointer-events-none absolute inset-0 portrait-side-fade" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-3/5 portrait-theme-fade" />
+          <div className={`pointer-events-none absolute inset-0 ${sideFadeClass}`} />
+          <div className={`pointer-events-none absolute inset-x-0 bottom-0 h-3/5 ${bottomFadeClass}`} />
         </>
       )}
     </div>

@@ -107,7 +107,7 @@ export const AuthSheet: React.FC<AuthSheetProps> = ({
       }
 
       if (mode === 'register') {
-        await registerWithEmail(cleanEmail, password, name.trim() || 'مستخدم كريم');
+        await registerWithEmail(cleanEmail, password, name.trim());
       } else {
         await loginWithEmail(cleanEmail, password);
       }

@@ -49,13 +49,15 @@ export const AppShell: React.FC<AppShellProps> = ({
       />
 
       {isOffline && (
-        <div className="lg:ps-64 bg-[var(--warning-tint)] border-b border-[var(--line)] px-4 py-2 text-center text-xs font-medium text-[var(--warning)] flex items-center justify-center gap-2">
-          <WifiOff className="w-4 h-4 shrink-0" />
-          <span>أنت تتصفح الآن دون اتصال — المصحف والأذكار والمواقيت متاحة بالكامل</span>
+        <div className="lg:ps-64 pt-safe bg-[var(--warning-tint)] border-b border-[var(--line)]">
+          <div className="px-4 py-2 text-center text-xs font-medium text-[var(--warning)] flex items-center justify-center gap-2">
+            <WifiOff className="w-4 h-4 shrink-0" />
+            <span>أنت تتصفح الآن دون اتصال — المصحف والأذكار والمواقيت متاحة بالكامل</span>
+          </div>
         </div>
       )}
 
-      <main className="lg:ps-64 min-h-dvh pb-[calc(var(--bottom-chrome)+var(--miniplayer-height)+1.5rem)] lg:pb-[calc(var(--miniplayer-height)+1.5rem)]">
+      <main className="lg:ps-64 min-h-dvh pb-[calc(var(--bottom-chrome)+var(--miniplayer-height)+env(safe-area-inset-bottom,0px)+1.5rem)] lg:pb-[calc(var(--miniplayer-height)+1.5rem)]">
         {children}
       </main>
 

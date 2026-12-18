@@ -23,11 +23,11 @@ export const SAKINA_THEME_OPTIONS: Array<{
 ];
 
 export const THEME_META_COLOR: Record<ResolvedSakinaTheme, string> = {
-  sakina_light: '#0E5A4A',
+  sakina_light: '#F8F5EE',
   sakina_dark: '#111412',
   sakina_oled: '#000000',
   sakina_sunset: '#1A1215',
-  emerald_garden: '#17594A',
+  emerald_garden: '#F3F6F1',
 };
 
 export function mapLegacyThemeToSakina(
@@ -81,17 +81,40 @@ export function isDarkResolvedTheme(theme: ResolvedSakinaTheme): boolean {
   return theme === 'sakina_dark' || theme === 'sakina_oled' || theme === 'sakina_sunset';
 }
 
+async function syncNativeSystemBars(resolved: ResolvedSakinaTheme): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const { Capacitor } = await import('@capacitor/core');
+    if (!Capacitor.isNativePlatform()) return;
+    const { StatusBar, Style } = await import('@capacitor/status-bar');
+    const isDark = isDarkResolvedTheme(resolved);
+    await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
+    await StatusBar.setBackgroundColor({ color: THEME_META_COLOR[resolved] }).catch(() => {});
+    await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => {});
+  } catch {
+    // Ignore when running outside native shell
+  }
+}
+
 export function applySakinaTheme(mode: SakinaThemeMode | ThemeId | string): ResolvedSakinaTheme {
   const resolved = resolveThemeFromMode(mode);
+  const isDark = isDarkResolvedTheme(resolved);
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
     root.setAttribute('data-theme', resolved);
-    root.setAttribute('data-theme-mode', isDarkResolvedTheme(resolved) ? 'dark' : 'light');
+    root.setAttribute('data-theme-mode', isDark ? 'dark' : 'light');
+    root.style.backgroundColor = THEME_META_COLOR[resolved];
+    root.style.colorScheme = isDark ? 'dark' : 'light';
 
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
       meta.setAttribute('content', THEME_META_COLOR[resolved]);
     }
+    const appleStatusBar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (appleStatusBar) {
+      appleStatusBar.setAttribute('content', isDark ? 'black-translucent' : 'default');
+    }
   }
+  void syncNativeSystemBars(resolved);
   return resolved;
 }

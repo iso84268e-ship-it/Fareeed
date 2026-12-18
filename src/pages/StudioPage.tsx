@@ -17,11 +17,10 @@ import type { Recitation, ReciterProfile } from '../types';
 import { SURAHS_META, getSurahMeta } from '../data/quranData';
 import {
   addDoc,
-  appendAuditLog,
+  cacheReciterProfile,
   collection,
   db,
-  doc,
-  setDoc,
+  saveReciterProfile,
 } from '../services/firebase';
 import {
   createStudioRecitation,
@@ -33,7 +32,7 @@ import {
 } from '../services/studioActions';
 import { analyzeAudioBlob, computeBlobSha256 } from '../utils/quranSync';
 import { formatArabicClock, toArabicDigits } from '../utils/arabicNumbers';
-import { ReciterPortrait } from '../components/ReciterPortrait';
+import { ReciterImageEditor } from '../components/ReciterImageEditor';
 import {
   Button,
   EmptyState,
@@ -43,7 +42,6 @@ import {
   ScreenHeader,
   Segmented,
   Sheet,
-  Slider,
   Surface,
 } from '../design/ui';
 import { usePlayerStore, useUiStore, useUserDataStore } from '../stores';
@@ -108,6 +106,7 @@ export const StudioPage: React.FC = () => {
   // Reciter Profile form
   const [profileName, setProfileName] = useState(reciterProfile.name);
   const [profileBio, setProfileBio] = useState(reciterProfile.bio);
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState(reciterProfile.avatarUrl);
   const [focalX, setFocalX] = useState(reciterProfile.portraitFocalPoint?.x ?? 50);
   const [focalY, setFocalY] = useState(reciterProfile.portraitFocalPoint?.y ?? 20);
   const [youtube, setYoutube] = useState(reciterProfile.socialLinks.youtube || '');
@@ -126,6 +125,7 @@ export const StudioPage: React.FC = () => {
   useEffect(() => {
     setProfileName(reciterProfile.name);
     setProfileBio(reciterProfile.bio);
+    setProfileAvatarUrl(reciterProfile.avatarUrl);
     setFocalX(reciterProfile.portraitFocalPoint?.x ?? 50);
     setFocalY(reciterProfile.portraitFocalPoint?.y ?? 20);
     setYoutube(reciterProfile.socialLinks.youtube || '');
@@ -391,7 +391,7 @@ export const StudioPage: React.FC = () => {
     const updated: ReciterProfile = {
       name: profileName.trim() || reciterProfile.name,
       bio: profileBio.trim() || reciterProfile.bio,
-      avatarUrl: reciterProfile.avatarUrl,
+      avatarUrl: profileAvatarUrl || reciterProfile.avatarUrl,
       portraitFocalPoint: { x: focalX, y: focalY },
       socialLinks: {
         ...(youtube.trim() && { youtube: youtube.trim() }),
@@ -402,18 +402,16 @@ export const StudioPage: React.FC = () => {
         ...(xLink.trim() && { x: xLink.trim() }),
       },
     };
+    setReciterProfile(updated);
+    cacheReciterProfile(updated);
     try {
-      await setDoc(doc(db, 'settings', 'reciterProfile'), updated, { merge: true });
-      await appendAuditLog({
-        actorUid: user.uid,
-        action: 'UPDATE_RECITER_PROFILE',
-        target: 'settings/reciterProfile',
-        summary: `تحديث نبذة القارئ (${updated.name})`,
-      });
-      setReciterProfile(updated);
-      showToast('تم حفظ سيرة القارئ وبؤرة الصورة بنجاح.', 'success');
+      await saveReciterProfile(updated, user.uid);
+      showToast('تم حفظ صورة وسيرة القارئ وبؤرة التلاشي في السحابة بنجاح.', 'success');
     } catch {
-      showToast('تعذر حفظ النبذة في السحابة.', 'danger');
+      showToast(
+        'تم الحفظ محليًا على هذا الجهاز، لكن السحابة رفضت التحديث حتى تُنشر قواعد Firestore.',
+        'warning'
+      );
     } finally {
       setSavingProfile(false);
     }
@@ -893,46 +891,15 @@ export const StudioPage: React.FC = () => {
                 سيرة القارئ وبؤرة الصورة والروابط الرسمية
               </h2>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-                <div className="h-44 rounded-md overflow-hidden border border-[var(--line)]">
-                  <ReciterPortrait
-                    src={reciterProfile.avatarUrl}
-                    alt={profileName}
-                    size="md"
-                    fadeToSurface
-                    focalPoint={{ x: focalX, y: focalY }}
-                    className="w-full h-full"
-                  />
-                </div>
-                <div className="space-y-3">
-                  <div>
-                    <div className="text-xs font-semibold text-[var(--ink-2)] mb-1">
-                      البؤرة الأفقية ({toArabicDigits(focalX, settings.digitsMode)}%)
-                    </div>
-                    <Slider
-                      ariaLabel="البؤرة الأفقية"
-                      value={focalX}
-                      min={0}
-                      max={100}
-                      step={1}
-                      onChange={setFocalX}
-                    />
-                  </div>
-                  <div>
-                    <div className="text-xs font-semibold text-[var(--ink-2)] mb-1">
-                      البؤرة العمودية ({toArabicDigits(focalY, settings.digitsMode)}%)
-                    </div>
-                    <Slider
-                      ariaLabel="البؤرة العمودية"
-                      value={focalY}
-                      min={0}
-                      max={100}
-                      step={1}
-                      onChange={setFocalY}
-                    />
-                  </div>
-                </div>
-              </div>
+              <ReciterImageEditor
+                avatarUrl={profileAvatarUrl}
+                altName={profileName}
+                focalX={focalX}
+                focalY={focalY}
+                onAvatarChange={setProfileAvatarUrl}
+                onFocalXChange={setFocalX}
+                onFocalYChange={setFocalY}
+              />
 
               <div>
                 <label className="block text-xs font-semibold text-[var(--ink-2)] mb-1">

@@ -109,7 +109,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: process.env.ENABLE_PWA_DEV === 'true',
           type: 'module',
         },
       }),
@@ -124,6 +124,18 @@ export default defineConfig(() => {
           if (fs.existsSync(indexHtml)) {
             fs.copyFileSync(indexHtml, notFoundHtml);
           }
+        },
+      },
+      {
+        name: 'sakina-disable-hmr-ws',
+        apply: 'serve',
+        transform(code, id) {
+          if (process.env.ENABLE_HMR === 'true') return null;
+          if (!id.replace(/\\/g, '/').includes('/vite/dist/client/client.mjs')) return null;
+          return code
+            .replace('async connect(handlers) {', 'async connect() { return;')
+            .replace('await wsTransport.disconnect();', 'return;')
+            .replace('wsTransport.send(data);', 'return;');
         },
       },
     ],
@@ -145,7 +157,8 @@ export default defineConfig(() => {
     },
     server: {
       allowedHosts: true,
-      hmr: process.env.DISABLE_HMR !== 'true',
+      hmr: process.env.ENABLE_HMR === 'true',
+      ws: process.env.ENABLE_HMR === 'true' ? {} : false,
     },
   };
 });

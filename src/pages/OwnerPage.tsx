@@ -7,8 +7,10 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   Sliders,
@@ -24,15 +26,23 @@ import type {
   UserProfile,
 } from '../types';
 import {
+  DEFAULT_MAKER_CONFIG,
   appendAuditLog,
+  cacheMakerConfig,
+  cacheReciterProfile,
   collection,
   db,
+  deriveDisplayName,
   doc,
   fetchAuditLogs,
   getDocs,
   limit,
+  normalizeMakerConfig,
+  normalizeReciterProfile,
   query,
   saveMakerConfig,
+  saveReciterProfile,
+  setUserReaderRole,
   updateDoc,
 } from '../services/firebase';
 import {
@@ -42,6 +52,8 @@ import {
 } from '../services/studioActions';
 import { toArabicDigits } from '../utils/arabicNumbers';
 import { MakerSignature } from '../brand';
+import { SplashScreen } from '../components/SplashScreen';
+import { ReciterImageEditor } from '../components/ReciterImageEditor';
 import {
   Button,
   EmptyState,
@@ -51,7 +63,9 @@ import {
   ScreenHeader,
   Segmented,
   Sheet,
+  Slider,
   Surface,
+  Switch,
 } from '../design/ui';
 import { usePlayerStore, useUiStore, useUserDataStore } from '../stores';
 
@@ -75,22 +89,35 @@ export const OwnerPage: React.FC = () => {
   const user = useUserDataStore((s) => s.user);
   const settings = useUserDataStore((s) => s.settings);
   const recitations = usePlayerStore((s) => s.recitations);
+  const reciterProfile = usePlayerStore((s) => s.reciterProfile);
+  const setReciterProfile = usePlayerStore((s) => s.setReciterProfile);
   const makerConfig = usePlayerStore((s) => s.makerConfig);
+  const setMakerConfig = usePlayerStore((s) => s.setMakerConfig);
   const showToast = useUiStore((s) => s.showToast);
 
   const isAuthorizedOwner = user?.role === 'owner';
 
   const [tab, setTab] = useState<OwnerTab>('maker');
 
-  // Maker identity state
+  // Maker identity & splash state
   const [makerDraft, setMakerDraft] = useState<AppMakerConfig>(makerConfig);
   const [savingMaker, setSavingMaker] = useState(false);
+  const [previewSplash, setPreviewSplash] = useState(false);
   const [newPlatform, setNewPlatform] = useState<MakerPlatform>('telegram');
   const [newLabel, setNewLabel] = useState('');
   const [newValue, setNewValue] = useState('');
 
+  // Reciter portrait & name state (Owner panel control)
+  const [reciterNameDraft, setReciterNameDraft] = useState(reciterProfile.name);
+  const [reciterAvatarDraft, setReciterAvatarDraft] = useState(reciterProfile.avatarUrl);
+  const [reciterFocalX, setReciterFocalX] = useState(reciterProfile.portraitFocalPoint?.x ?? 50);
+  const [reciterFocalY, setReciterFocalY] = useState(reciterProfile.portraitFocalPoint?.y ?? 20);
+  const [savingReciter, setSavingReciter] = useState(false);
+
   // Users state
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [roleDocsMap, setRoleDocsMap] = useState<Record<string, 'owner' | 'reader' | 'listener'>>({});
+  const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
@@ -112,12 +139,38 @@ export const OwnerPage: React.FC = () => {
     setMakerDraft(makerConfig);
   }, [makerConfig]);
 
+  useEffect(() => {
+    setReciterNameDraft(reciterProfile.name);
+    setReciterAvatarDraft(reciterProfile.avatarUrl);
+    setReciterFocalX(reciterProfile.portraitFocalPoint?.x ?? 50);
+    setReciterFocalY(reciterProfile.portraitFocalPoint?.y ?? 20);
+  }, [reciterProfile]);
+
   const loadUsers = useCallback(() => {
     setLoadingUsers(true);
     setUsersError(null);
-    getDocs(query(collection(db, 'users'), limit(200)))
-      .then((snap) => setUsersList(snap.docs.map((d) => d.data() as UserProfile)))
-      .catch(() => setUsersError('تعذر جلب قائمة المستخدمين، تحقق من الصلاحيات.'))
+    Promise.all([
+      getDocs(query(collection(db, 'users'), limit(200))),
+      getDocs(query(collection(db, 'roles'), limit(200))).catch(() => null),
+    ])
+      .then(([usersSnap, rolesSnap]) => {
+        const list = usersSnap.docs.map((d) => ({
+          ...(d.data() as UserProfile),
+          uid: (d.data() as UserProfile).uid || d.id,
+        }));
+        setUsersList(list);
+        if (rolesSnap) {
+          const map: Record<string, 'owner' | 'reader' | 'listener'> = {};
+          rolesSnap.docs.forEach((d) => {
+            const r = d.data()?.role;
+            if (r === 'owner' || r === 'reader' || r === 'listener') {
+              map[d.id] = r;
+            }
+          });
+          setRoleDocsMap(map);
+        }
+      })
+      .catch(() => setUsersError('تعذر جلب قائمة المستخدمين، تحقق من الصلاحيات وقواعد Firestore.'))
       .finally(() => setLoadingUsers(false));
   }, []);
 
@@ -225,15 +278,121 @@ export const OwnerPage: React.FC = () => {
 
   const handleSaveMaker = async () => {
     setSavingMaker(true);
+    const normalized = normalizeMakerConfig({
+      ...makerDraft,
+      updatedAt: Date.now(),
+    });
+    setMakerConfig(normalized);
+    cacheMakerConfig(normalized);
     try {
-      await saveMakerConfig(makerDraft, user.uid);
-      showToast('تم حفظ بطاقة الصانع وقنوات التواصل في السحابة بنجاح.', 'success');
+      await saveMakerConfig(normalized, user.uid);
+      showToast('تم حفظ الإهداء وأزمنة الافتتاحية وبطاقة الصانع في السحابة بنجاح.', 'success');
     } catch {
-      showToast('تعذر حفظ بطاقة الصانع. تحقق من صلاحية المالك في الخادم.', 'danger');
+      showToast(
+        'تم الحفظ محليًا على جهازك، لكن السحابة رفضت الكتابة — انشر firestore.rules أو أضف roles/{uid} = owner في Firebase Console.',
+        'warning'
+      );
     } finally {
       setSavingMaker(false);
     }
   };
+
+  const handleToggleUserReaderRole = async (target: UserProfile, nextRole: 'reader' | 'listener') => {
+    setUpdatingRoleUid(target.uid);
+    const label = deriveDisplayName(target.displayName, target.email);
+    try {
+      await setUserReaderRole({
+        targetUid: target.uid,
+        targetEmail: target.email,
+        targetName: label,
+        nextRole,
+        actorUid: user.uid,
+      });
+      setRoleDocsMap((prev) => ({ ...prev, [target.uid]: nextRole }));
+      setUsersList((prev) =>
+        prev.map((u) => (u.uid === target.uid ? { ...u, role: nextRole } : u))
+      );
+      showToast(
+        nextRole === 'reader'
+          ? `تمت ترقية ${label} إلى لوحة القارئ بنجاح.`
+          : `تمت إعادة ${label} إلى صلاحية مستمع.`,
+        'success'
+      );
+    } catch {
+      showToast(
+        'السحابة رفضت تعديل الصلاحية — انشر ملف firestore.rules المحدّث في Firebase Console ثم أعد المحاولة.',
+        'warning'
+      );
+    } finally {
+      setUpdatingRoleUid(null);
+    }
+  };
+
+  const handleSaveReciterPortrait = async () => {
+    setSavingReciter(true);
+    const updated = normalizeReciterProfile({
+      ...reciterProfile,
+      name: reciterNameDraft.trim() || reciterProfile.name,
+      avatarUrl: reciterAvatarDraft || reciterProfile.avatarUrl,
+      portraitFocalPoint: { x: reciterFocalX, y: reciterFocalY },
+    });
+    setReciterProfile(updated);
+    cacheReciterProfile(updated);
+    try {
+      await saveReciterProfile(updated, user.uid);
+      showToast('تم حفظ صورة القارئ واسمه وبؤرة التلاشي في السحابة بنجاح.', 'success');
+    } catch {
+      showToast(
+        'تم الحفظ محليًا على جهازك، لكن السحابة رفضت الكتابة — انشر firestore.rules وstorage.rules في Firebase Console.',
+        'warning'
+      );
+    } finally {
+      setSavingReciter(false);
+    }
+  };
+
+  const handleResetSplashTimings = () => {
+    setMakerDraft((p) => ({
+      ...p,
+      dedicationEnabled: true,
+      dedicationText: DEFAULT_MAKER_CONFIG.dedicationText,
+      dedicationSubtext: DEFAULT_MAKER_CONFIG.dedicationSubtext,
+      dedicationDurationMs: DEFAULT_MAKER_CONFIG.dedicationDurationMs,
+      dedicationSubtextDurationMs: DEFAULT_MAKER_CONFIG.dedicationSubtextDurationMs,
+      dedicationSubtextHoldMs: DEFAULT_MAKER_CONFIG.dedicationSubtextHoldMs,
+      penWriteDurationMs: DEFAULT_MAKER_CONFIG.penWriteDurationMs,
+      makerHoldDurationMs: DEFAULT_MAKER_CONFIG.makerHoldDurationMs,
+      makerSlideDurationMs: DEFAULT_MAKER_CONFIG.makerSlideDurationMs,
+      reciterDurationMs: DEFAULT_MAKER_CONFIG.reciterDurationMs,
+    }));
+  };
+
+  const hasDedicationSubtextDraft = Boolean((makerDraft.dedicationSubtext || '').trim());
+  const totalSplashSec = (
+    ((makerDraft.dedicationEnabled !== false && (makerDraft.dedicationText || '').trim()
+      ? Math.round((makerDraft.dedicationDurationMs ?? 3600) * (hasDedicationSubtextDraft ? 0.88 : 1)) +
+        (hasDedicationSubtextDraft
+          ? 220 +
+            (makerDraft.dedicationSubtextDurationMs ?? 6400) +
+            (makerDraft.dedicationSubtextHoldMs ?? 1400)
+          : 750) +
+        650
+      : 0) +
+      (makerDraft.penWriteDurationMs ?? 4600) +
+      160 +
+      (makerDraft.makerHoldDurationMs ?? 700) +
+      (makerDraft.makerSlideDurationMs ?? 1350) +
+      (makerDraft.reciterDurationMs ?? 4400)) /
+    1000
+  ).toFixed(1);
+
+  const subtextWriteSec = (makerDraft.dedicationSubtextDurationMs ?? 6400) / 1000;
+  const subtextSpeedLabel =
+    subtextWriteSec >= 8
+      ? 'هادئة جدًا ومتأنية'
+      : subtextWriteSec >= 5
+        ? 'متوازنة ومريحة للقراءة'
+        : 'سريعة';
 
   const handleUpdateRecStatus = async (
     rec: Recitation,
@@ -364,6 +523,288 @@ export const OwnerPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Dedication & Splash Sequence Controls */}
+              <Surface variant="inset" padding="md" className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--primary)]">
+                      الإهداء ومشهد الافتتاحية
+                    </div>
+                    <p className="text-xs text-[var(--ink-2)]">
+                      يظهر الإهداء أولًا بالمنتصف، ثم يُكتب التوقيع بالقلم بالمنتصف وينزلق للأسفل ليظهر القارئ وصورته.
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold text-[var(--gold)] tabular-nums">
+                    المجموع: {toArabicDigits(totalSplashSec, settings.digitsMode)} ث
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[var(--ink)]">
+                      إظهار عبارة الإهداء قبل الافتتاحية
+                    </div>
+                    <p className="text-xs text-[var(--ink-2)]">
+                      تُعرض منفردة في منتصف الشاشة قبل اسم الصانع والقارئ.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={makerDraft.dedicationEnabled !== false}
+                    onChange={(checked) =>
+                      setMakerDraft((p) => ({ ...p, dedicationEnabled: checked }))
+                    }
+                    ariaLabel="إظهار عبارة الإهداء قبل الافتتاحية"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--ink-2)] mb-1">
+                    نص الإهداء (بمنتصف الصفحة)
+                  </label>
+                  <input
+                    type="text"
+                    value={makerDraft.dedicationText ?? ''}
+                    onChange={(e) =>
+                      setMakerDraft((p) => ({ ...p, dedicationText: e.target.value }))
+                    }
+                    placeholder="على روح خال القارئ"
+                    className="w-full min-h-[44px] px-3 rounded-sm bg-[var(--surface)] border border-[var(--line)] text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--ink-2)] mb-1">
+                    النص الفرعي / الدعاء أسفل الإهداء
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={makerDraft.dedicationSubtext ?? ''}
+                    onChange={(e) =>
+                      setMakerDraft((p) => ({ ...p, dedicationSubtext: e.target.value }))
+                    }
+                    placeholder="اكتب الدعاء أو النص الفرعي (تُكتب كل جملة على حدة بتتابع هادئ)..."
+                    className="w-full p-3 rounded-sm bg-[var(--surface)] border border-[var(--line)] text-sm leading-relaxed"
+                  />
+                  <p className="text-xs text-[var(--ink-2)] mt-1">
+                    يُقسَّم النص تلقائيًا عند الفواصل العربية (،) أو السطر الجديد ليُكتب جملةً تلو الأخرى من اليمين إلى اليسار.
+                  </p>
+                </div>
+
+                <div className="space-y-3 pt-1">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--ink)]">
+                        زمن كتابة الإهداء الرئيسي
+                      </span>
+                      <span className="font-semibold text-[var(--primary)] tabular-nums">
+                        {toArabicDigits(
+                          ((makerDraft.dedicationDurationMs ?? 3600) / 1000).toFixed(1),
+                          settings.digitsMode
+                        )}{' '}
+                        ث
+                      </span>
+                    </div>
+                    <Slider
+                      ariaLabel="زمن كتابة الإهداء الرئيسي"
+                      min={1.0}
+                      max={12}
+                      step={0.1}
+                      value={(makerDraft.dedicationDurationMs ?? 3600) / 1000}
+                      onChange={(val) =>
+                        setMakerDraft((p) => ({
+                          ...p,
+                          dedicationDurationMs: Math.round(val * 1000),
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--ink)]">
+                        زمن وسرعة كتابة النص الفرعي (الدعاء)
+                      </span>
+                      <span className="font-semibold text-[var(--primary)] tabular-nums">
+                        {toArabicDigits(subtextWriteSec.toFixed(1), settings.digitsMode)} ث ·{' '}
+                        {subtextSpeedLabel}
+                      </span>
+                    </div>
+                    <Slider
+                      ariaLabel="زمن وسرعة كتابة النص الفرعي"
+                      min={1.5}
+                      max={16}
+                      step={0.2}
+                      value={subtextWriteSec}
+                      onChange={(val) =>
+                        setMakerDraft((p) => ({
+                          ...p,
+                          dedicationSubtextDurationMs: Math.round(val * 1000),
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--ink)]">
+                        وقفة قراءة الدعاء قبل الانتقال للتوقيع
+                      </span>
+                      <span className="font-semibold text-[var(--primary)] tabular-nums">
+                        {toArabicDigits(
+                          ((makerDraft.dedicationSubtextHoldMs ?? 1400) / 1000).toFixed(1),
+                          settings.digitsMode
+                        )}{' '}
+                        ث
+                      </span>
+                    </div>
+                    <Slider
+                      ariaLabel="وقفة قراءة الدعاء"
+                      min={0.5}
+                      max={6}
+                      step={0.1}
+                      value={(makerDraft.dedicationSubtextHoldMs ?? 1400) / 1000}
+                      onChange={(val) =>
+                        setMakerDraft((p) => ({
+                          ...p,
+                          dedicationSubtextHoldMs: Math.round(val * 1000),
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--ink)]">
+                        زمن كتابة «بقلم إسلام رمضان» بالريشة
+                      </span>
+                      <span className="font-semibold text-[var(--primary)] tabular-nums">
+                        {toArabicDigits(
+                          ((makerDraft.penWriteDurationMs ?? 4600) / 1000).toFixed(1),
+                          settings.digitsMode
+                        )}{' '}
+                        ث
+                      </span>
+                    </div>
+                    <Slider
+                      ariaLabel="زمن كتابة الاسم بالريشة"
+                      min={1.0}
+                      max={10}
+                      step={0.1}
+                      value={(makerDraft.penWriteDurationMs ?? 4600) / 1000}
+                      onChange={(val) =>
+                        setMakerDraft((p) => ({
+                          ...p,
+                          penWriteDurationMs: Math.round(val * 1000),
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--ink)]">
+                        وقفة قصيرة بالمنتصف بعد اكتمال الكتابة
+                      </span>
+                      <span className="font-semibold text-[var(--primary)] tabular-nums">
+                        {toArabicDigits(
+                          ((makerDraft.makerHoldDurationMs ?? 700) / 1000).toFixed(1),
+                          settings.digitsMode
+                        )}{' '}
+                        ث
+                      </span>
+                    </div>
+                    <Slider
+                      ariaLabel="وقفة قصيرة بعد اكتمال الكتابة"
+                      min={0.3}
+                      max={5}
+                      step={0.1}
+                      value={(makerDraft.makerHoldDurationMs ?? 700) / 1000}
+                      onChange={(val) =>
+                        setMakerDraft((p) => ({
+                          ...p,
+                          makerHoldDurationMs: Math.round(val * 1000),
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--ink)]">
+                        زمن سحب التوقيع للأسفل
+                      </span>
+                      <span className="font-semibold text-[var(--primary)] tabular-nums">
+                        {toArabicDigits(
+                          ((makerDraft.makerSlideDurationMs ?? 1350) / 1000).toFixed(1),
+                          settings.digitsMode
+                        )}{' '}
+                        ث
+                      </span>
+                    </div>
+                    <Slider
+                      ariaLabel="زمن سحب التوقيع للأسفل"
+                      min={0.5}
+                      max={3}
+                      step={0.1}
+                      value={(makerDraft.makerSlideDurationMs ?? 1350) / 1000}
+                      onChange={(val) =>
+                        setMakerDraft((p) => ({
+                          ...p,
+                          makerSlideDurationMs: Math.round(val * 1000),
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--ink)]">
+                        زمن تفتّح صورة القارئ وكتابة اسمه
+                      </span>
+                      <span className="font-semibold text-[var(--primary)] tabular-nums">
+                        {toArabicDigits(
+                          ((makerDraft.reciterDurationMs ?? 4400) / 1000).toFixed(1),
+                          settings.digitsMode
+                        )}{' '}
+                        ث
+                      </span>
+                    </div>
+                    <Slider
+                      ariaLabel="زمن تفتّح صورة القارئ وكتابة اسمه"
+                      min={1.8}
+                      max={10}
+                      step={0.1}
+                      value={(makerDraft.reciterDurationMs ?? 4400) / 1000}
+                      onChange={(val) =>
+                        setMakerDraft((p) => ({
+                          ...p,
+                          reciterDurationMs: Math.round(val * 1000),
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Play className="w-4 h-4" />}
+                    onClick={() => setPreviewSplash(true)}
+                  >
+                    معاينة الافتتاحية كاملة
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<RotateCcw className="w-4 h-4" />}
+                    onClick={handleResetSplashTimings}
+                  >
+                    استعادة الافتراضي
+                  </Button>
+                </div>
+              </Surface>
+
               <Surface variant="inset" padding="md" className="space-y-3">
                 <div className="text-xs font-semibold text-[var(--primary)]">
                   إضافة قناة تواصل
@@ -477,40 +918,84 @@ export const OwnerPage: React.FC = () => {
               </Button>
             </Surface>
 
-            <Surface variant="default" padding="lg" className="lg:col-span-5 text-center space-y-3">
-              <div className="text-xs font-semibold text-[var(--ink-2)]">معاينة حية</div>
-              <MakerSignature
-                size="md"
-                label={makerDraft.makerTitle || 'بقلم إسلام رمضان'}
-              />
-              <p className="text-xs text-[var(--ink-2)]">
-                {makerDraft.introCreditSubtext}
-              </p>
-              <div className="flex flex-wrap justify-center gap-2">
-                {makerDraft.channels
-                  .filter((c) => c.visible)
-                  .map((c) => (
-                    <span
-                      key={c.id}
-                      className="px-3 py-1 rounded-sm bg-[var(--surface-2)] border border-[var(--line)] text-xs font-semibold"
-                    >
-                      {c.label}
-                    </span>
-                  ))}
-              </div>
-              <p className="text-xs text-[var(--ink-2)] pt-2 border-t border-[var(--line)]">
-                {makerDraft.copyrightText}
-              </p>
-            </Surface>
+            <div className="lg:col-span-5 space-y-4">
+              <Surface variant="default" padding="lg" className="text-center space-y-3">
+                <div className="text-xs font-semibold text-[var(--ink-2)]">معاينة التوقيع</div>
+                <MakerSignature
+                  size="md"
+                  label={makerDraft.makerTitle || 'بقلم إسلام رمضان'}
+                />
+                <p className="text-xs text-[var(--ink-2)]">
+                  {makerDraft.introCreditSubtext}
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {makerDraft.channels
+                    .filter((c) => c.visible)
+                    .map((c) => (
+                      <span
+                        key={c.id}
+                        className="px-3 py-1 rounded-sm bg-[var(--surface-2)] border border-[var(--line)] text-xs font-semibold"
+                      >
+                        {c.label}
+                      </span>
+                    ))}
+                </div>
+                <p className="text-xs text-[var(--ink-2)] pt-2 border-t border-[var(--line)]">
+                  {makerDraft.copyrightText}
+                </p>
+              </Surface>
+
+              <Surface variant="elevated" padding="lg" className="space-y-4">
+                <div>
+                  <h3 className="font-amiri text-lg font-bold text-[var(--primary)]">
+                    تغيير صورة القارئ واسمه
+                  </h3>
+                  <p className="text-xs text-[var(--ink-2)]">
+                    تحكم مباشر من لوحة المالك في صورة القارئ المتلاشية وبؤرتها في التطبيق بالكامل.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--ink-2)] mb-1">
+                    اسم القارئ الظاهر
+                  </label>
+                  <input
+                    type="text"
+                    value={reciterNameDraft}
+                    onChange={(e) => setReciterNameDraft(e.target.value)}
+                    placeholder="القارئ فريد حسين"
+                    className="w-full min-h-[44px] px-3 rounded-sm bg-[var(--surface-2)] border border-[var(--line)] text-sm"
+                  />
+                </div>
+
+                <ReciterImageEditor
+                  avatarUrl={reciterAvatarDraft}
+                  altName={reciterNameDraft}
+                  focalX={reciterFocalX}
+                  focalY={reciterFocalY}
+                  onAvatarChange={setReciterAvatarDraft}
+                  onFocalXChange={setReciterFocalX}
+                  onFocalYChange={setReciterFocalY}
+                />
+
+                <Button
+                  variant="primary"
+                  fullWidth
+                  loading={savingReciter}
+                  onClick={handleSaveReciterPortrait}
+                >
+                  حفظ صورة القارئ واسمه
+                </Button>
+              </Surface>
+            </div>
           </div>
         )}
 
         {tab === 'users' && (
           <div className="space-y-4">
             <Surface variant="inset" padding="md" className="text-xs text-[var(--ink-2)] leading-relaxed">
-              تُدار الصلاحيات العليا الموثّقة (Firebase Custom Claims ومستندات{' '}
-              <span dir="ltr">roles/&#123;uid&#125;</span>) عبر أداة الخادم{' '}
-              <span dir="ltr">scripts/set-role.mjs</span> لضمان التطابق بين Firestore وStorage.
+              يمكنك ترقية أي مستخدم مسجّل إلى صلاحية <strong>القارئ</strong> (الاستوديو) أو إعادته إلى <strong>مستمع</strong> مباشرة هنا عبر مستندات{' '}
+              <span dir="ltr">roles/&#123;uid&#125;</span>. إذا لم يُحفظ التغيير في السحابة، تأكد من نشر أحدث نسخة من <span dir="ltr">firestore.rules</span> في Firebase Console.
             </Surface>
 
             <div className="flex items-center gap-2">
@@ -553,22 +1038,45 @@ export const OwnerPage: React.FC = () => {
               <EmptyState title="لا يوجد مستخدمون مطابقون لبحثك" />
             ) : (
               <ListGroup title={`المستخدمون (${toArabicDigits(filteredUsers.length, settings.digitsMode)})`}>
-                {filteredUsers.map((u) => (
-                  <ListRow
-                    key={u.uid}
-                    title={u.displayName || 'مستخدم'}
-                    subtitle={`${u.email || u.uid}`}
-                    trailing={
-                      <span className="text-xs font-semibold px-2.5 py-1 rounded-sm bg-[var(--primary-tint)] text-[var(--primary)]">
-                        {u.role === 'owner'
-                          ? 'مالك'
-                          : u.role === 'reader'
-                            ? 'قارئ'
-                            : 'مستمع'}
-                      </span>
-                    }
-                  />
-                ))}
+                {filteredUsers.map((u) => {
+                  const effectiveRole = roleDocsMap[u.uid] || u.role || 'listener';
+                  const friendlyName = deriveDisplayName(u.displayName, u.email);
+                  const isSelf = u.uid === user.uid;
+                  const isBusy = updatingRoleUid === u.uid;
+                  return (
+                    <ListRow
+                      key={u.uid}
+                      title={friendlyName}
+                      subtitle={u.email || u.uid}
+                      trailing={
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded-sm bg-[var(--primary-tint)] text-[var(--primary)]">
+                            {effectiveRole === 'owner'
+                              ? 'مالك'
+                              : effectiveRole === 'reader'
+                                ? 'قارئ'
+                                : 'مستمع'}
+                          </span>
+                          {effectiveRole !== 'owner' && !isSelf && (
+                            <Button
+                              size="sm"
+                              variant={effectiveRole === 'reader' ? 'ghost' : 'secondary'}
+                              loading={isBusy}
+                              onClick={() =>
+                                handleToggleUserReaderRole(
+                                  u,
+                                  effectiveRole === 'reader' ? 'listener' : 'reader'
+                                )
+                              }
+                            >
+                              {effectiveRole === 'reader' ? 'إرجاع لمستمع' : 'ترقية لقارئ'}
+                            </Button>
+                          )}
+                        </div>
+                      }
+                    />
+                  );
+                })}
               </ListGroup>
             )}
           </div>
@@ -737,6 +1245,14 @@ export const OwnerPage: React.FC = () => {
           هل أنت متأكد من حذف تلاوة <strong>{deleteTarget?.surahName}</strong> نهائيًا؟ سيُدرج مسار التخزين إن وُجد في طابور اليتامى.
         </p>
       </Sheet>
+      {previewSplash && (
+        <SplashScreen
+          makerConfig={makerDraft}
+          reciterProfile={reciterProfile}
+          isPreview
+          onDismiss={() => setPreviewSplash(false)}
+        />
+      )}
     </div>
   );
 };

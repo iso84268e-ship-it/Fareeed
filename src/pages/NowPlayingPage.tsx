@@ -292,7 +292,7 @@ export const NowPlayingPage: React.FC<NowPlayingPageProps> = ({
   );
 
   return (
-    <div className="min-h-dvh flex flex-col">
+    <div className="min-h-[calc(100dvh-var(--bottom-chrome)-env(safe-area-inset-bottom,0px)-1.5rem)] lg:min-h-dvh flex flex-col">
       {/* Compact Header (2 interactive elements for clean fold budget) */}
       <header className="sticky top-0 z-20 bg-[var(--glass)] backdrop-blur-md border-b border-[var(--line)] pt-safe">
         <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
@@ -318,7 +318,7 @@ export const NowPlayingPage: React.FC<NowPlayingPageProps> = ({
         </div>
       </header>
 
-      <div className="flex-1 max-w-3xl w-full mx-auto px-4 py-4 flex flex-col justify-between gap-4">
+      <div className="flex-1 max-w-3xl w-full mx-auto px-4 py-2.5 flex flex-col justify-between gap-2.5">
         {/* Top Segmented View Switcher: Cover vs Follow-along */}
         <div className="flex items-center justify-center">
           <Segmented
@@ -337,18 +337,20 @@ export const NowPlayingPage: React.FC<NowPlayingPageProps> = ({
 
         {/* Center Stage */}
         {activeTab === 'cover' ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center gap-4 py-2">
-            <div className="w-48 h-48 sm:w-56 sm:h-56 rounded-lg overflow-hidden border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-md)]">
+          <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
+            <div className="relative w-full max-w-sm h-48 sm:h-64 overflow-hidden">
               <ReciterPortrait
                 src={reciterProfile.avatarUrl}
                 alt={reciterProfile.name || 'القارئ فريد حسين'}
                 size="hero"
+                fadeToSurface
+                fadeTarget="canvas"
                 focalPoint={reciterProfile.portraitFocalPoint || { x: 50, y: 20 }}
                 className="w-full h-full"
               />
             </div>
 
-            <div className="space-y-1 max-w-md">
+            <div className="space-y-1 max-w-md -mt-3 relative z-10">
               <h2 className="font-amiri text-2xl sm:text-3xl font-bold text-[var(--ink)]">
                 سورة {surahMeta.name}
               </h2>

@@ -18,12 +18,19 @@ service cloud.firestore {
         : null;
     }
 
+    function isBootstrapOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'iso84268e@gmail.com';
+    }
+
     function isOwner() {
       return isSignedIn()
         && isVerifiedIfEmailProvider()
         && (
           request.auth.token.role == 'owner'
           || roleFromDoc() == 'owner'
+          || isBootstrapOwner()
         );
     }
 
@@ -67,10 +74,16 @@ service cloud.firestore {
         );
     }
 
-    // Protected role bindings managed strictly via Admin SDK / scripts/set-role.mjs
+    // Protected role bindings: only verified Owner may grant/revoke 'reader' or 'listener'
+    // ('owner' can never be assigned or revoked from client code)
     match /roles/{userId} {
       allow read: if isSignedIn() && (request.auth.uid == userId || isOwner());
-      allow write: if false;
+      allow create, update: if isOwner()
+        && userId != request.auth.uid
+        && request.resource.data.keys().hasAll(['uid', 'role'])
+        && request.resource.data.uid == userId
+        && request.resource.data.role in ['reader', 'listener'];
+      allow delete: if isOwner() && userId != request.auth.uid;
     }
 
     // User Profiles & Cross-Device Sync Subcollection

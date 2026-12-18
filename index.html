@@ -10,7 +10,7 @@
     <meta property="og:type" content="website" />
     <meta property="og:image" content="app-icon-512.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#0E5A4A" />
+    <meta name="theme-color" content="#F8F5EE" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -43,13 +43,19 @@
             resolved = sysDark ? 'sakina_dark' : 'sakina_light';
           }
           var isDark = resolved === 'sakina_dark' || resolved === 'sakina_oled' || resolved === 'sakina_sunset';
+          var canvasColor = resolved === 'sakina_oled' ? '#000000' : resolved === 'sakina_dark' ? '#111412' : resolved === 'sakina_sunset' ? '#1A1215' : resolved === 'emerald_garden' ? '#F3F6F1' : '#F8F5EE';
           var root = document.documentElement;
           root.setAttribute('data-theme', resolved);
           root.setAttribute('data-theme-mode', isDark ? 'dark' : 'light');
-          root.style.backgroundColor = resolved === 'sakina_oled' ? '#000000' : resolved === 'sakina_dark' ? '#111412' : resolved === 'sakina_sunset' ? '#1A1215' : resolved === 'emerald_garden' ? '#F3F6F1' : '#F8F5EE';
+          root.style.backgroundColor = canvasColor;
+          root.style.colorScheme = isDark ? 'dark' : 'light';
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) {
-            meta.setAttribute('content', resolved === 'sakina_oled' ? '#000000' : resolved === 'sakina_dark' ? '#111412' : resolved === 'sakina_sunset' ? '#1A1215' : resolved === 'emerald_garden' ? '#17594A' : '#0E5A4A');
+            meta.setAttribute('content', canvasColor);
+          }
+          var apple = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+          if (apple) {
+            apple.setAttribute('content', isDark ? 'black-translucent' : 'default');
           }
         } catch (e) {}
       })();

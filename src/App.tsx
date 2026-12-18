@@ -573,6 +573,7 @@ function AppContent() {
       {showSplash && (
         <SplashScreen
           makerConfig={makerConfig}
+          reciterProfile={reciterProfile}
           isRepeatVisit={isRepeatVisit && settings.introShortAfterFirst}
           onDismiss={() => {
             try {

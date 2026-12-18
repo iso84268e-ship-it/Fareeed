@@ -220,6 +220,16 @@ export interface AppMakerConfig {
   makerName: string;
   copyrightText: string;
   introCreditSubtext?: string;
+  dedicationEnabled?: boolean;
+  dedicationText?: string;
+  dedicationSubtext?: string;
+  dedicationDurationMs?: number;
+  dedicationSubtextDurationMs?: number;
+  dedicationSubtextHoldMs?: number;
+  penWriteDurationMs?: number;
+  makerHoldDurationMs?: number;
+  makerSlideDurationMs?: number;
+  reciterDurationMs?: number;
   channels: MakerChannel[];
   updatedAt: number;
 }

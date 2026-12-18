@@ -9,17 +9,19 @@ import {
 const root = process.cwd();
 
 describe('Security, Unified RBAC Rules & Cross-Device Tombstone Sync', () => {
-  it('contains zero hardcoded OWNER_EMAILS or owner email addresses in src/ and firestore.rules', () => {
+  it('guards bootstrap owner access strictly behind verified email alongside roles/{uid} and Custom Claims', () => {
     const firebaseSrc = fs.readFileSync(path.join(root, 'src/services/firebase.ts'), 'utf8');
     const ownerSrc = fs.readFileSync(path.join(root, 'src/pages/OwnerPage.tsx'), 'utf8');
     const moreSrc = fs.readFileSync(path.join(root, 'src/pages/MorePage.tsx'), 'utf8');
     const rulesSrc = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+    const storageSrc = fs.readFileSync(path.join(root, 'storage.rules'), 'utf8');
 
     expect(firebaseSrc).not.toContain('OWNER_EMAILS');
     expect(ownerSrc).not.toContain('OWNER_EMAILS');
     expect(moreSrc).not.toContain('OWNER_EMAILS');
-    expect(rulesSrc).not.toMatch(/@gmail\.com/i);
-    expect(firebaseSrc).not.toMatch(/@gmail\.com/i);
+    expect(firebaseSrc).toContain('user.emailVerified === true');
+    expect(rulesSrc).toContain('request.auth.token.email_verified == true');
+    expect(storageSrc).toContain('request.auth.token.email_verified == true');
   });
 
   it('unifies roles/{uid} RBAC across firestore.rules, storage.rules, and scripts/set-role.mjs', () => {
@@ -28,7 +30,8 @@ describe('Security, Unified RBAC Rules & Cross-Device Tombstone Sync', () => {
     const setRoleScript = fs.readFileSync(path.join(root, 'scripts/set-role.mjs'), 'utf8');
 
     expect(firestoreRules).toContain('match /roles/{userId}');
-    expect(firestoreRules).toContain('allow write: if false;');
+    expect(firestoreRules).toContain("request.resource.data.role in ['reader', 'listener']");
+    expect(firestoreRules).toContain('userId != request.auth.uid');
     expect(firestoreRules).toContain('match /data/{docId}');
     expect(firestoreRules).toContain('match /orphans/{orphanId}');
     expect(firestoreRules).toContain('match /alignmentJobs/{jobId}');

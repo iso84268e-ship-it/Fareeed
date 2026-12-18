@@ -37,8 +37,8 @@ export const AboutPage: React.FC = () => {
 
   const handleShareProfile = async () => {
     const res = await shareContent({
-      title: reciterProfile.name || 'القارئ الشيخ فريد حسين',
-      text: `${reciterProfile.name || 'القارئ الشيخ فريد حسين'} — تلاوات قرآنية خاشعة برواية حفص عن عاصم`,
+      title: reciterProfile.name || 'القارئ فريد حسين',
+      text: `${reciterProfile.name || 'القارئ فريد حسين'} — تلاوات قرآنية خاشعة برواية حفص عن عاصم`,
       url: getShareableAppUrl(),
     });
     if (res === 'copied') {
@@ -59,12 +59,13 @@ export const AboutPage: React.FC = () => {
               alt={reciterProfile.name}
               size="hero"
               fadeToSurface
+              fadeTarget="surface"
               focalPoint={reciterProfile.portraitFocalPoint || { x: 50, y: 20 }}
               className="w-full h-full"
             />
             <div className="absolute bottom-3 inset-x-4 z-10">
               <h2 className="font-amiri text-2xl font-bold text-[var(--ink)]">
-                {reciterProfile.name || 'الشيخ فريد حسين'}
+                {reciterProfile.name || 'القارئ فريد حسين'}
               </h2>
               <p className="text-xs font-semibold text-[var(--primary)]">
                 رواية حفص عن عاصم · طريق الشاطبية

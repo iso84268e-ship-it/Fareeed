@@ -120,7 +120,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   };
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-5 pb-8 space-y-6 pt-safe">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-safe-page pb-8 space-y-6">
       {/* Greeting + Next Prayer Summary */}
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -146,82 +146,96 @@ export const HomePage: React.FC<HomePageProps> = ({
         </Link>
       </header>
 
-      {/* Hero: Continue Listening / Reading */}
-      <Surface variant="elevated" padding="md" className="space-y-4">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-md overflow-hidden border border-[var(--line)] shrink-0 bg-[var(--surface-2)]">
-            <ReciterPortrait
-              src={reciterProfile.avatarUrl}
-              alt={reciterProfile.name}
-              size="sm"
-              focalPoint={reciterProfile.portraitFocalPoint || { x: 50, y: 20 }}
-              className="w-full h-full"
-            />
+      {/* Hero: Wide feathered reciter portrait seamlessly dissolving into the card */}
+      <Surface variant="elevated" padding="none" className="overflow-hidden">
+        <div className="relative h-56 sm:h-64 w-full bg-[var(--surface)]">
+          <ReciterPortrait
+            src={reciterProfile.avatarUrl}
+            alt={reciterProfile.name || 'القارئ فريد حسين'}
+            size="hero"
+            fadeToSurface
+            fadeTarget="surface"
+            focalPoint={reciterProfile.portraitFocalPoint || { x: 50, y: 20 }}
+            className="w-full h-full"
+          />
+
+          <div className="absolute top-3 start-3 z-10 text-xs font-semibold text-[var(--ink)] bg-[var(--glass)] backdrop-blur-sm border border-[var(--line)] px-3 py-1 rounded-full">
+            {heroTarget.isHistory ? 'متابعة الاستماع' : 'المصحف المرتّل · حفص عن عاصم'}
           </div>
 
-          <div className="min-w-0 flex-1 space-y-1">
-            <span className="text-xs font-medium text-[var(--primary)]">
-              {heroTarget.isHistory ? 'متابعة الاستماع' : 'تلاوة مختارة'}
-            </span>
-            <h2 className="font-amiri text-xl font-bold text-[var(--ink)] truncate">
-              سورة {heroTarget.surahName}
-            </h2>
-            <p className="text-xs text-[var(--ink-2)] truncate">
-              {heroTarget.recitation
-                ? `${heroTarget.recitation.rewaya} · ${formatArabicClock(heroTarget.durationSec, settings.digitsMode)}`
-                : `${SURAHS_META[heroTarget.surahNumber - 1]?.revelationType || 'مكية'} · قراءة المصحف`}
-            </p>
+          <div className="absolute bottom-3 inset-x-4 z-10 flex items-end justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[var(--gold)] truncate">
+                {reciterProfile.name || 'القارئ فريد حسين'}
+              </p>
+              <h2 className="font-amiri text-2xl sm:text-3xl font-bold text-[var(--ink)] leading-snug truncate">
+                سورة {heroTarget.surahName}
+              </h2>
+            </div>
+
+            <div className="shrink-0 text-end text-xs text-[var(--ink-2)] leading-snug">
+              <span className="block font-medium text-[var(--ink)]">
+                {SURAHS_META[heroTarget.surahNumber - 1]?.revelationType || 'مكية'}
+              </span>
+              <span className="block tabular-nums">
+                {heroTarget.recitation
+                  ? formatArabicClock(heroTarget.durationSec, settings.digitsMode)
+                  : `${toArabicDigits(SURAHS_META[heroTarget.surahNumber - 1]?.ayahCount || 7, settings.digitsMode)} آيات`}
+              </span>
+            </div>
           </div>
         </div>
 
-        {heroTarget.progressPct > 0 && (
-          <div className="space-y-1">
-            <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
-              <div
-                className="h-full bg-[var(--primary)] rounded-full"
-                style={{ width: `${heroTarget.progressPct}%` }}
-              />
+        <div className="px-4 pb-4 pt-2 space-y-3">
+          {heroTarget.progressPct > 0 && (
+            <div className="space-y-1">
+              <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden">
+                <div
+                  className="h-full bg-[var(--primary)] rounded-full"
+                  style={{ width: `${heroTarget.progressPct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-xs text-[var(--ink-2)] tabular-nums">
+                <span>{formatArabicClock(heroTarget.positionSec, settings.digitsMode)}</span>
+                <span>{formatArabicClock(heroTarget.durationSec, settings.digitsMode)}</span>
+              </div>
             </div>
-            <div className="flex items-center justify-between text-xs text-[var(--ink-2)] tabular-nums">
-              <span>{formatArabicClock(heroTarget.positionSec, settings.digitsMode)}</span>
-              <span>{formatArabicClock(heroTarget.durationSec, settings.digitsMode)}</span>
-            </div>
-          </div>
-        )}
+          )}
 
-        <div className="flex items-center gap-2.5">
-          <Button
-            variant="primary"
-            className="flex-1"
-            icon={
-              heroTarget.recitation ? (
-                isHeroPlaying ? (
-                  <Pause className="w-4 h-4" />
+          <div className="flex items-center gap-2.5">
+            <Button
+              variant="primary"
+              className="flex-1"
+              icon={
+                heroTarget.recitation ? (
+                  isHeroPlaying ? (
+                    <Pause className="w-4 h-4" />
+                  ) : (
+                    <Play className="w-4 h-4" />
+                  )
                 ) : (
-                  <Play className="w-4 h-4" />
+                  <BookOpen className="w-4 h-4" />
                 )
-              ) : (
-                <BookOpen className="w-4 h-4" />
-              )
-            }
-            onClick={handleHeroPlay}
-          >
-            {heroTarget.recitation
-              ? isHeroPlaying
-                ? 'إيقاف التلاوة'
-                : heroTarget.isHistory
-                ? 'متابعة التلاوة'
-                : 'استماع الآن'
-              : 'فتح السورة'}
-          </Button>
+              }
+              onClick={handleHeroPlay}
+            >
+              {heroTarget.recitation
+                ? isHeroPlaying
+                  ? 'إيقاف التلاوة'
+                  : heroTarget.isHistory
+                  ? 'متابعة التلاوة'
+                  : 'استماع الآن'
+                : 'فتح السورة'}
+            </Button>
 
-          <Button
-            variant="secondary"
-            icon={<BookOpen className="w-4 h-4" />}
-            onClick={() => navigate(`/read/${heroTarget.surahNumber}`)}
-          >
-            المصحف
-          </Button>
+            <Button
+              variant="secondary"
+              icon={<BookOpen className="w-4 h-4" />}
+              onClick={() => navigate(`/read/${heroTarget.surahNumber}`)}
+            >
+              المصحف
+            </Button>
+          </div>
         </div>
       </Surface>
 
