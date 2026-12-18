@@ -7,8 +7,7 @@ service firebase.storage {
     }
 
     function isVerifiedIfEmailProvider() {
-      return request.auth.token.firebase.sign_in_provider != 'password'
-        || request.auth.token.email_verified == true;
+      return !('firebase' in request.auth.token) || request.auth.token.firebase.get('sign_in_provider', '') != 'password' || ('email_verified' in request.auth.token && request.auth.token.email_verified == true);
     }
 
     function hasRoleDoc() {
@@ -16,39 +15,22 @@ service firebase.storage {
     }
 
     function roleDocValue() {
-      return firestore.get(/databases/(default)/documents/roles/$(request.auth.uid)).data.role;
+      return firestore.get(/databases/(default)/documents/roles/$(request.auth.uid)).data.get('role', null);
     }
 
     function isAuthorizedUploader() {
-      return isSignedIn()
-        && isVerifiedIfEmailProvider()
-        && (
-          request.auth.token.role in ['owner', 'reader']
-          || (hasRoleDoc() && roleDocValue() in ['owner', 'reader'])
-          || (request.auth.token.email_verified == true && request.auth.token.email == 'iso84268e@gmail.com')
-        );
+      return isSignedIn() && isVerifiedIfEmailProvider() && (('email_verified' in request.auth.token && request.auth.token.email_verified == true && 'email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() in ['iso84268e@gmail.com', 'fareedhosiensinger@gmail.com']) || request.auth.token.get('role', null) in ['owner', 'reader'] || (hasRoleDoc() && roleDocValue() in ['owner', 'reader']));
     }
 
-    // Recitation audio files
     match /recitations/{allPaths=**} {
       allow read: if true;
-      allow write: if isAuthorizedUploader()
-        && request.resource != null
-        && request.resource.size <= 150 * 1024 * 1024
-        && (
-          request.resource.contentType.matches('audio/.*')
-          || request.resource.contentType == 'application/ogg'
-        );
+      allow write: if isAuthorizedUploader() && request.resource != null && request.resource.size <= 150 * 1024 * 1024 && (request.resource.contentType.matches('audio/.*') || request.resource.contentType == 'application/ogg');
       allow delete: if isAuthorizedUploader();
     }
 
-    // Reciter profile imagery
     match /reciter/{allPaths=**} {
       allow read: if true;
-      allow write: if isAuthorizedUploader()
-        && request.resource != null
-        && request.resource.size <= 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow write: if isAuthorizedUploader() && request.resource != null && request.resource.size <= 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
       allow delete: if isAuthorizedUploader();
     }
   }

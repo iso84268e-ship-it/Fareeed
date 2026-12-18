@@ -72,6 +72,27 @@ const PRAYER_LABELS: Record<Exclude<PrayerNameKey, 'sunrise'>, string> = {
   isha: 'أذان العشاء',
 };
 
+export type NotificationPermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+export async function getNotificationPermissionState(): Promise<NotificationPermissionState> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const perm = await LocalNotifications.checkPermissions();
+      if (perm.display === 'granted') return 'granted';
+      if (perm.display === 'denied') return 'denied';
+      return 'prompt';
+    } catch {
+      return 'unsupported';
+    }
+  }
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    if (Notification.permission === 'granted') return 'granted';
+    if (Notification.permission === 'denied') return 'denied';
+    return 'prompt';
+  }
+  return 'unsupported';
+}
+
 /**
  * Deterministic 7-day notification planner.
  * Native Capacitor: ensures Android notification channel, requests permissions cleanly,

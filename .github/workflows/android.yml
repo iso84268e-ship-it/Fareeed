@@ -20,33 +20,45 @@ jobs:
           java-version: '21'
       - name: Install dependencies
         run: npm install --legacy-peer-deps
+      - name: Update app icon from latest reciter portrait (optional)
+        env:
+          RECITER_ICON_URL: ${{ vars.RECITER_ICON_URL || secrets.RECITER_ICON_URL }}
+        run: |
+          if [ -n "$RECITER_ICON_URL" ]; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+            curl -fsSL "$RECITER_ICON_URL" -o /tmp/reciter-latest-icon
+            node scripts/generate-assets.mjs --portrait /tmp/reciter-latest-icon
+          fi
       - name: Build web assets
         run: npm run build
-      - name: Accept Android SDK licenses & install SDK 37
+      - name: Accept Android SDK licenses & install stable SDK 35/36
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMANAGER" ]; then
             set +o pipefail
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0" || true
+            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platforms;android-35" "build-tools;35.0.0" || true
           fi
-      - name: Prepare Capacitor Android project
+      - name: Prepare Capacitor Android project (monotonic versionCode & locked appId)
         env:
           CI: 'true'
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/cli@^9.2.0 @capacitor/android@^9.2.0 @capacitor/assets@^4.0.0
           rm -rf android
           npx cap add android
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          fi
+          node scripts/configure-android-release.mjs
           npx capacitor-assets generate --android --assetPath resources --androidProject android
           npx cap sync android
           chmod +x android/gradlew
-      - name: Build Debug APK
-        working-directory: android
-        env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3072m
-        run: ./gradlew assembleDebug --no-daemon
-      - name: Build Release AAB (when signing secrets configured)
+      - name: Build Signed Release APK & AAB (in-place updatable) or Debug fallback
         working-directory: android
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3072m
@@ -55,24 +67,22 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
-            ./gradlew bundleRelease --no-daemon \
-              -Pandroid.injected.signing.store.file=app/release.keystore \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASS"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            ./gradlew assembleRelease bundleRelease --no-daemon
           else
-            echo "No Android release keystore secrets configured; skipping signed AAB."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secrets are not configured. Debug APK builds use a random runner keystore per run, which blocks installing future APKs over older ones without uninstalling."
+            ./gradlew assembleDebug --no-daemon
           fi
       - name: Collect APK & AAB outputs
         run: |
           mkdir -p artifacts/android
-          APK_FILE="$(ls android/app/build/outputs/apk/debug/*.apk | head -n 1)"
-          cp "$APK_FILE" artifacts/android/FareedHusseinQuran-debug.apk
+          if ls android/app/build/outputs/apk/release/*.apk >/dev/null 2>&1; then
+            cp "$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)" artifacts/android/FareedHusseinQuran-release.apk
+          elif ls android/app/build/outputs/apk/debug/*.apk >/dev/null 2>&1; then
+            cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -n 1)" artifacts/android/FareedHusseinQuran-debug.apk
+          fi
           if ls android/app/build/outputs/bundle/release/*.aab >/dev/null 2>&1; then
-            AAB_FILE="$(ls android/app/build/outputs/bundle/release/*.aab | head -n 1)"
-            cp "$AAB_FILE" artifacts/android/FareedHusseinQuran-release.aab
+            cp "$(ls android/app/build/outputs/bundle/release/*.aab | head -n 1)" artifacts/android/FareedHusseinQuran-release.aab
           fi
       - uses: actions/upload-artifact@v4
         with:

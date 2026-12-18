@@ -21,7 +21,7 @@ export interface ReciterImageEditorProps {
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 
-async function compressImageToDataUrl(file: File, maxDim = 960): Promise<string> {
+async function compressImageToDataUrl(file: File, maxDim = 512): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
@@ -41,16 +41,24 @@ async function compressImageToDataUrl(file: File, maxDim = 960): Promise<string>
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        try {
-          const webp = canvas.toDataURL('image/webp', 0.86);
-          if (webp.startsWith('data:image/webp')) {
-            resolve(webp);
+        const targetMaxBytes = 320 * 1024;
+        for (const quality of [0.8, 0.68, 0.56, 0.45]) {
+          try {
+            const webp = canvas.toDataURL('image/webp', quality);
+            if (webp.startsWith('data:image/webp') && webp.length <= targetMaxBytes) {
+              resolve(webp);
+              return;
+            }
+          } catch {
+            // fallback to jpeg
+          }
+          const jpg = canvas.toDataURL('image/jpeg', quality);
+          if (jpg.length <= targetMaxBytes || quality === 0.45) {
+            resolve(jpg);
             return;
           }
-        } catch {
-          // fallback to jpeg
         }
-        resolve(canvas.toDataURL('image/jpeg', 0.84));
+        resolve(canvas.toDataURL('image/jpeg', 0.45));
       };
       img.src = String(reader.result);
     };
@@ -104,16 +112,16 @@ export const ReciterImageEditor: React.FC<ReciterImageEditorProps> = ({
       onAvatarChange(downloadUrl);
       showToast('تم رفع الصورة الجديدة بنجاح — اضغط «حفظ» لاعتمادها.', 'success');
     } catch {
-      // Fallback: compress locally to a lightweight data URL so the preview & local cache still update honestly
+      // Free Spark plan fallback: compress tightly so it saves directly into Firestore with zero cost
       try {
-        const localDataUrl = await compressImageToDataUrl(file);
-        onAvatarChange(localDataUrl);
+        const compactDataUrl = await compressImageToDataUrl(file, 512);
+        onAvatarChange(compactDataUrl);
         const notice =
-          'تم تحميل الصورة محليًا للمعاينة والحفظ على هذا الجهاز، لكن الرفع السحابي إلى Firebase Storage مرفوض حاليًا حتى تُحدَّث قواعد الأمان.';
+          'تم ضغط الصورة وتجهيزها للحفظ المجاني مباشرةً في Firestore (دون الحاجة لترقية Storage أو الدفع) — اضغط «حفظ» لاعتمادها.';
         if (onLocalFallbackNotice) {
           onLocalFallbackNotice(notice);
         } else {
-          showToast(notice, 'warning');
+          showToast(notice, 'success');
         }
       } catch (err) {
         showToast(

@@ -80,6 +80,7 @@ export const storage = getStorage(app);
 const googleProvider = new GoogleAuthProvider();
 
 export const BOOTSTRAP_OWNER_EMAIL = 'iso84268e@gmail.com';
+export const BOOTSTRAP_READER_EMAIL = 'fareedhosiensinger@gmail.com';
 const MAKER_CONFIG_CACHE_KEY = 'fareed_maker_config_cache_v1';
 
 export const DEFAULT_MAKER_CONFIG: AppMakerConfig = {
@@ -288,6 +289,13 @@ export async function resolveUserRole(user: User): Promise<UserRole> {
     return 'owner';
   }
 
+  if (
+    user.emailVerified === true &&
+    user.email?.toLowerCase() === BOOTSTRAP_READER_EMAIL
+  ) {
+    return 'reader';
+  }
+
   try {
     const tokenResult = await user.getIdTokenResult();
     const claimRole = tokenResult.claims?.role;
@@ -419,17 +427,40 @@ export async function setUserReaderRole(params: {
   actorUid: string;
 }): Promise<void> {
   const { targetUid, targetEmail, targetName, nextRole, actorUid } = params;
+  if (!targetUid || targetUid === actorUid) {
+    throw Object.assign(new Error('لا يمكن تعديل صلاحية حسابك الحالي من هنا.'), {
+      code: 'invalid-argument',
+    });
+  }
   const now = Date.now();
-  await setDoc(
-    doc(db, 'roles', targetUid),
-    {
-      uid: targetUid,
-      role: nextRole,
-      updatedAt: now,
-      updatedBy: actorUid,
-    },
-    { merge: true }
-  );
+  try {
+    await setDoc(
+      doc(db, 'roles', targetUid),
+      {
+        uid: targetUid,
+        role: nextRole,
+        updatedAt: now,
+        updatedBy: actorUid,
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    const code = (err as { code?: string })?.code || 'unknown';
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('Firestore Role Update Error:', {
+      operationType: 'write',
+      path: `roles/${targetUid}`,
+      code,
+      message,
+      actorUid,
+      targetUid,
+      nextRole,
+      actorEmail: auth.currentUser?.email,
+      actorEmailVerified: auth.currentUser?.emailVerified,
+    });
+    throw err;
+  }
+
   await setDoc(
     doc(db, 'users', targetUid),
     {
@@ -440,7 +471,13 @@ export async function setUserReaderRole(params: {
       updatedAt: now,
     },
     { merge: true }
-  ).catch(() => {});
+  ).catch((err) => {
+    console.warn('Could not mirror role onto users/{uid} document:', {
+      path: `users/${targetUid}`,
+      code: (err as { code?: string })?.code || 'unknown',
+    });
+  });
+
   await appendAuditLog({
     actorUid,
     action: nextRole === 'reader' ? 'PROMOTE_READER' : 'DEMOTE_LISTENER',

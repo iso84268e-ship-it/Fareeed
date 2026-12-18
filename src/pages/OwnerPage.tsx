@@ -4,6 +4,8 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Check,
+  Copy,
   Eye,
   EyeOff,
   Loader2,
@@ -16,6 +18,8 @@ import {
   Sliders,
   Trash2,
 } from 'lucide-react';
+import firestoreRulesText from '../../firestore.rules?raw';
+import storageRulesText from '../../storage.rules?raw';
 import type {
   AppMakerConfig,
   AuditLogEntry,
@@ -26,6 +30,7 @@ import type {
   UserProfile,
 } from '../types';
 import {
+  BOOTSTRAP_READER_EMAIL,
   DEFAULT_MAKER_CONFIG,
   appendAuditLog,
   cacheMakerConfig,
@@ -51,6 +56,7 @@ import {
   safeDeleteRecitation,
 } from '../services/studioActions';
 import { toArabicDigits } from '../utils/arabicNumbers';
+import { syncDynamicAppIcon } from '../utils/dynamicAppIcon';
 import { MakerSignature } from '../brand';
 import { SplashScreen } from '../components/SplashScreen';
 import { ReciterImageEditor } from '../components/ReciterImageEditor';
@@ -118,6 +124,12 @@ export const OwnerPage: React.FC = () => {
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [roleDocsMap, setRoleDocsMap] = useState<Record<string, 'owner' | 'reader' | 'listener'>>({});
   const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
+  const [roleActionError, setRoleActionError] = useState<{
+    code: string;
+    detail: string;
+  } | null>(null);
+  const [copiedRules, setCopiedRules] = useState(false);
+  const [copiedStorageRules, setCopiedStorageRules] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
@@ -170,7 +182,12 @@ export const OwnerPage: React.FC = () => {
           setRoleDocsMap(map);
         }
       })
-      .catch(() => setUsersError('تعذر جلب قائمة المستخدمين، تحقق من الصلاحيات وقواعد Firestore.'))
+      .catch((err) => {
+        const code = (err as { code?: string })?.code || 'unknown';
+        setUsersError(
+          `تعذر جلب قائمة المستخدمين (${code}). تحقق من نشر أحدث firestore.rules في Firebase Console.`
+        );
+      })
       .finally(() => setLoadingUsers(false));
   }, []);
 
@@ -297,8 +314,47 @@ export const OwnerPage: React.FC = () => {
     }
   };
 
+  const describeRoleError = (code: string): string => {
+    if (code === 'permission-denied') {
+      return 'قواعد Firestore المنشورة حاليًا على مشروعك (fareed-hussein-9e0b7) لا تسمح بعد بالكتابة في roles/{uid} أو لا تتعرّف على حساب المالك بدون حقل role. انسخ القواعد المحدّثة أدناه وانشرها في Firebase Console ← Firestore Database ← Rules.';
+    }
+    if (code === 'unauthenticated') {
+      return 'انتهت جلسة تسجيل الدخول. سجّل الخروج ثم ادخل بحساب المالك مرة أخرى.';
+    }
+    if (code === 'unavailable') {
+      return 'تعذر الاتصال بخوادم Firebase حاليًا. تحقق من الإنترنت ثم أعد المحاولة.';
+    }
+    if (code === 'failed-precondition') {
+      return 'إعداد قاعدة البيانات غير مكتمل أو يرفض الطلب بسبب حالة غير متوافقة في Firestore.';
+    }
+    return 'السحابة رفضت حفظ تعديل الصلاحية. انسخ قواعد firestore.rules المحدّثة وانشرها ثم أعد المحاولة.';
+  };
+
+  const handleCopyFirestoreRules = async () => {
+    try {
+      await navigator.clipboard.writeText(firestoreRulesText);
+      setCopiedRules(true);
+      showToast('تم نسخ قواعد firestore.rules المحدّثة للحافظة.', 'success');
+      window.setTimeout(() => setCopiedRules(false), 2600);
+    } catch {
+      showToast('تعذر النسخ التلقائي — افتح ملف firestore.rules وانسخه يدويًا.', 'warning');
+    }
+  };
+
+  const handleCopyStorageRules = async () => {
+    try {
+      await navigator.clipboard.writeText(storageRulesText);
+      setCopiedStorageRules(true);
+      showToast('تم نسخ قواعد storage.rules المحدّثة للحافظة.', 'success');
+      window.setTimeout(() => setCopiedStorageRules(false), 2600);
+    } catch {
+      showToast('تعذر النسخ التلقائي — افتح ملف storage.rules وانسخه يدويًا.', 'warning');
+    }
+  };
+
   const handleToggleUserReaderRole = async (target: UserProfile, nextRole: 'reader' | 'listener') => {
     setUpdatingRoleUid(target.uid);
+    setRoleActionError(null);
     const label = deriveDisplayName(target.displayName, target.email);
     try {
       await setUserReaderRole({
@@ -318,11 +374,11 @@ export const OwnerPage: React.FC = () => {
           : `تمت إعادة ${label} إلى صلاحية مستمع.`,
         'success'
       );
-    } catch {
-      showToast(
-        'السحابة رفضت تعديل الصلاحية — انشر ملف firestore.rules المحدّث في Firebase Console ثم أعد المحاولة.',
-        'warning'
-      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      const detail = describeRoleError(code);
+      setRoleActionError({ code, detail });
+      showToast(`السحابة رفضت الترقية (${code}).`, 'warning');
     } finally {
       setUpdatingRoleUid(null);
     }
@@ -338,9 +394,10 @@ export const OwnerPage: React.FC = () => {
     });
     setReciterProfile(updated);
     cacheReciterProfile(updated);
+    syncDynamicAppIcon(updated.avatarUrl, updated.name);
     try {
       await saveReciterProfile(updated, user.uid);
-      showToast('تم حفظ صورة القارئ واسمه وبؤرة التلاشي في السحابة بنجاح.', 'success');
+      showToast('تم حفظ صورة القارئ وتحديث الأيقونة الحية بنجاح.', 'success');
     } catch {
       showToast(
         'تم الحفظ محليًا على جهازك، لكن السحابة رفضت الكتابة — انشر firestore.rules وstorage.rules في Firebase Console.',
@@ -950,8 +1007,8 @@ export const OwnerPage: React.FC = () => {
                   <h3 className="font-amiri text-lg font-bold text-[var(--primary)]">
                     تغيير صورة القارئ واسمه
                   </h3>
-                  <p className="text-xs text-[var(--ink-2)]">
-                    تحكم مباشر من لوحة المالك في صورة القارئ المتلاشية وبؤرتها في التطبيق بالكامل.
+                  <p className="text-xs text-[var(--ink-2)] leading-relaxed">
+                    تُحدَّث صورة القارئ فورًا داخل التطبيق وأيقونة المتصفح وشاشة القفل دون إعادة تثبيت. أما أيقونة الشاشة الرئيسية المثبّتة على الهاتف فيمنع أندرويد وآيفون استبدالها بصورة خارجية عن بُعد، وتُحدَّث مع إصدار APK الجديد الذي يُثبَّت الآن فوق النسخة السابقة كتحديث مباشر.
                   </p>
                 </div>
 
@@ -993,10 +1050,62 @@ export const OwnerPage: React.FC = () => {
 
         {tab === 'users' && (
           <div className="space-y-4">
-            <Surface variant="inset" padding="md" className="text-xs text-[var(--ink-2)] leading-relaxed">
-              يمكنك ترقية أي مستخدم مسجّل إلى صلاحية <strong>القارئ</strong> (الاستوديو) أو إعادته إلى <strong>مستمع</strong> مباشرة هنا عبر مستندات{' '}
-              <span dir="ltr">roles/&#123;uid&#125;</span>. إذا لم يُحفظ التغيير في السحابة، تأكد من نشر أحدث نسخة من <span dir="ltr">firestore.rules</span> في Firebase Console.
+            <Surface variant="inset" padding="md" className="space-y-3 text-xs text-[var(--ink-2)] leading-relaxed">
+              <p>
+                يمكنك ترقية أي مستخدم مسجّل إلى صلاحية <strong>القارئ</strong> (الاستوديو) أو إعادته إلى <strong>مستمع</strong> مباشرة هنا عبر مستندات{' '}
+                <span dir="ltr">roles/&#123;uid&#125;</span>. لحفظ التعديلات في السحابة، يجب نشر أحدث نسخة من{' '}
+                <span dir="ltr">firestore.rules</span> في Firebase Console.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={copiedRules ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  onClick={handleCopyFirestoreRules}
+                >
+                  {copiedRules ? 'تم نسخ القواعد' : 'نسخ قواعد firestore.rules'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={copiedStorageRules ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  onClick={handleCopyStorageRules}
+                >
+                  {copiedStorageRules ? 'تم نسخ Storage' : 'نسخ قواعد storage.rules'}
+                </Button>
+              </div>
             </Surface>
+
+            {user.emailVerified === false && (
+              <Surface
+                variant="default"
+                padding="sm"
+                className="bg-[var(--danger-tint)] border-[var(--danger)] text-[var(--danger)] text-xs font-semibold leading-relaxed"
+              >
+                بريدك الإلكتروني غير موثّق حاليًا في جلسة الدخول. قواعد الأمان تشترط توثيق البريد (أو الدخول عبر Google) للسماح بالكتابة في السحابة.
+              </Surface>
+            )}
+
+            {roleActionError && (
+              <Surface
+                variant="default"
+                padding="md"
+                className="bg-[var(--danger-tint)] border-[var(--danger)] text-[var(--danger)] text-xs space-y-2 leading-relaxed"
+              >
+                <p className="font-semibold">
+                  تعذر حفظ الصلاحية في السحابة — رمز الخطأ: <span dir="ltr">{roleActionError.code}</span>
+                </p>
+                <p className="text-[var(--ink)]">{roleActionError.detail}</p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={copiedRules ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  onClick={handleCopyFirestoreRules}
+                >
+                  {copiedRules ? 'تم النسخ للحافظة' : 'نسخ القواعد للنشر في Firebase Console'}
+                </Button>
+              </Surface>
+            )}
 
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
@@ -1039,7 +1148,11 @@ export const OwnerPage: React.FC = () => {
             ) : (
               <ListGroup title={`المستخدمون (${toArabicDigits(filteredUsers.length, settings.digitsMode)})`}>
                 {filteredUsers.map((u) => {
-                  const effectiveRole = roleDocsMap[u.uid] || u.role || 'listener';
+                  const isBootstrapReader =
+                    (u.email || '').trim().toLowerCase() === BOOTSTRAP_READER_EMAIL;
+                  const effectiveRole = isBootstrapReader
+                    ? 'reader'
+                    : roleDocsMap[u.uid] || u.role || 'listener';
                   const friendlyName = deriveDisplayName(u.displayName, u.email);
                   const isSelf = u.uid === user.uid;
                   const isBusy = updatingRoleUid === u.uid;
@@ -1047,7 +1160,11 @@ export const OwnerPage: React.FC = () => {
                     <ListRow
                       key={u.uid}
                       title={friendlyName}
-                      subtitle={u.email || u.uid}
+                      subtitle={
+                        isBootstrapReader
+                          ? `${u.email || u.uid} · قارئ مُعتمد في القواعد`
+                          : u.email || u.uid
+                      }
                       trailing={
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="text-xs font-semibold px-2.5 py-1 rounded-sm bg-[var(--primary-tint)] text-[var(--primary)]">
@@ -1057,7 +1174,7 @@ export const OwnerPage: React.FC = () => {
                                 ? 'قارئ'
                                 : 'مستمع'}
                           </span>
-                          {effectiveRole !== 'owner' && !isSelf && (
+                          {effectiveRole !== 'owner' && !isBootstrapReader && !isSelf && (
                             <Button
                               size="sm"
                               variant={effectiveRole === 'reader' ? 'ghost' : 'secondary'}

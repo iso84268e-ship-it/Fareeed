@@ -6,8 +6,10 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
-        "role": { "type": "string", "enum": ["owner", "reader"] },
-        "grantedAt": { "type": "number" }
+        "role": { "type": "string", "enum": ["owner", "reader", "listener"] },
+        "grantedAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "updatedBy": { "type": "string" }
       },
       "required": ["uid", "role"]
     },

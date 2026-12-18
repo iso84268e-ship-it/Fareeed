@@ -44,26 +44,48 @@ jobs:
           java-version: '21'
       - env:
           CI: 'true'
+          RECITER_ICON_URL: ${{ vars.RECITER_ICON_URL || secrets.RECITER_ICON_URL }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           npm install --legacy-peer-deps
+          if [ -n "$RECITER_ICON_URL" ]; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+            curl -fsSL "$RECITER_ICON_URL" -o /tmp/reciter-latest-icon
+            node scripts/generate-assets.mjs --portrait /tmp/reciter-latest-icon
+          fi
           npm run build
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMANAGER" ]; then
             set +o pipefail
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "platforms;android-37" "build-tools;37.0.0" || true
+            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platforms;android-35" "build-tools;35.0.0" || true
           fi
           npm install --no-save --legacy-peer-deps @capacitor/cli@^9.2.0 @capacitor/android@^9.2.0 @capacitor/assets@^4.0.0
           rm -rf android
           npx cap add android
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          fi
+          node scripts/configure-android-release.mjs
           npx capacitor-assets generate --android --assetPath resources --androidProject android
           npx cap sync android
           chmod +x android/gradlew
-          (cd android && GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx3072m" ./gradlew assembleDebug --no-daemon)
           mkdir -p release-files
-          APK_FILE="$(ls android/app/build/outputs/apk/debug/*.apk | head -n 1)"
-          cp "$APK_FILE" release-files/FareedHusseinQuran-android.apk
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            (cd android && GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx3072m" ./gradlew assembleRelease bundleRelease --no-daemon)
+            cp "$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)" release-files/FareedHusseinQuran-android.apk
+            if ls android/app/build/outputs/bundle/release/*.aab >/dev/null 2>&1; then
+              cp "$(ls android/app/build/outputs/bundle/release/*.aab | head -n 1)" release-files/FareedHusseinQuran-android.aab
+            fi
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secrets are not configured; debug builds cannot install over previous builds without uninstalling."
+            (cd android && GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx3072m" ./gradlew assembleDebug --no-daemon)
+            cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -n 1)" release-files/FareedHusseinQuran-android.apk
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-android

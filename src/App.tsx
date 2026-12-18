@@ -21,7 +21,14 @@ import { pullAndMergeUserCloudData, pushUserCloudData } from './services/userSyn
 import { AUDIO_CACHE_UPDATED_EVENT, getCachedAudioUrl } from './services/audioCache';
 import { SURAHS_META } from './data/quranData';
 import { audioEngine, syncEngine } from './engines';
+import { Capacitor } from '@capacitor/core';
 import { registerNativeBackListener, updateMediaSession } from './platform';
+import {
+  getNotificationPermissionState,
+  planRollingNotifications,
+} from './services/notificationPlanner';
+import { loadStoredPrayerPrefs } from './services/prayerTimes';
+import { syncDynamicAppIcon } from './utils/dynamicAppIcon';
 import { applySakinaTheme } from './design/theme';
 import { ErrorBoundary } from './design/ui';
 import { AppShell } from './components/layout';
@@ -37,6 +44,7 @@ import { SleepOverlay } from './components/SleepOverlay';
 import { AuthSheet } from './components/AuthSheet';
 import { LogoutSheet } from './components/LogoutSheet';
 import { LegalSheet } from './components/LegalSheet';
+import { NotificationPromptSheet } from './components/NotificationPromptSheet';
 
 const HomePage = React.lazy(() =>
   import('./pages/HomePage').then((m) => ({ default: m.HomePage }))
@@ -88,6 +96,7 @@ const SyncStudioWorkspace = React.lazy(() =>
 );
 
 const INTRO_SEEN_KEY = 'fareed_intro_seen_v2';
+const NOTIF_PROMPT_DISMISSED_KEY = 'fareed_notif_prompt_dismissed_at_v1';
 
 function AppContent() {
   const navigate = useNavigate();
@@ -139,6 +148,8 @@ function AppContent() {
   const setOnboardingOpen = useUiStore((s) => s.setOnboardingOpen);
 
   const [showSplash, setShowSplash] = useState(true);
+  const [notifPromptOpen, setNotifPromptOpen] = useState(false);
+  const notifCheckedRef = useRef(false);
   const [isRepeatVisit] = useState<boolean>(() => {
     try {
       return Boolean(localStorage.getItem(INTRO_SEEN_KEY) || localStorage.getItem('fareed_intro_seen_v1'));
@@ -187,6 +198,58 @@ function AppContent() {
       window.removeEventListener('offline', goOffline);
     };
   }, []);
+
+  // Automatically request notification permission when app/site finishes opening
+  useEffect(() => {
+    if (showSplash || notifCheckedRef.current) return;
+    notifCheckedRef.current = true;
+
+    let dismissedAt = 0;
+    try {
+      dismissedAt = Number(localStorage.getItem(NOTIF_PROMPT_DISMISSED_KEY) || 0);
+    } catch {
+      dismissedAt = 0;
+    }
+    const cooldownMs = 3 * 24 * 60 * 60 * 1000;
+    const withinCooldown = dismissedAt > 0 && Date.now() - dismissedAt < cooldownMs;
+
+    const timer = window.setTimeout(async () => {
+      const state = await getNotificationPermissionState();
+      if (state !== 'prompt' || withinCooldown) return;
+
+      if (Capacitor.isNativePlatform()) {
+        // Native Android 13+ / iOS: open the OS permission dialog directly & schedule 7-day plan
+        try {
+          const prefs = loadStoredPrayerPrefs();
+          const result = await planRollingNotifications({
+            enabledPrayers: prefs.enabledPrayers,
+            azkarMorning: true,
+            azkarEvening: true,
+          });
+          if (result.granted) {
+            updateSettings({
+              notifAdhan: true,
+              notifAzkarMorning: true,
+              notifAzkarEvening: true,
+            });
+          } else {
+            try {
+              localStorage.setItem(NOTIF_PROMPT_DISMISSED_KEY, String(Date.now()));
+            } catch {
+              // ignore
+            }
+          }
+        } catch {
+          // Non-blocking
+        }
+      } else {
+        // Web browsers require a user click for Notification.requestPermission()
+        setNotifPromptOpen(true);
+      }
+    }, 550);
+
+    return () => window.clearTimeout(timer);
+  }, [showSplash, updateSettings]);
 
   // Firebase subscriptions
   const syncedUidRef = useRef<string | null>(null);
@@ -527,15 +590,24 @@ function AppContent() {
     [setSleepTimer, clearSleepTimer]
   );
 
+  // Live sync favicon, touch icon, OG image, and PWA manifest with the reciter portrait
+  useEffect(() => {
+    syncDynamicAppIcon(reciterProfile.avatarUrl, reciterProfile.name);
+  }, [reciterProfile.avatarUrl, reciterProfile.name]);
+
   // OS Lockscreen Media Session
   useEffect(() => {
     if (!currentRecitation) return;
     const meta = SURAHS_META.find((s) => s.number === currentRecitation.surahNumber);
+    const liveArtwork =
+      reciterProfile.avatarUrl && /^(https?:\/\/|data:image\/)/i.test(reciterProfile.avatarUrl)
+        ? reciterProfile.avatarUrl
+        : `${import.meta.env.BASE_URL || '/'}app-icon-512.png`;
     updateMediaSession({
       title: `سورة ${meta?.name || currentRecitation.surahName}`,
       artist: reciterProfile.name,
       album: `القارئ فريد حسين — ${currentRecitation.rewaya}`,
-      artworkUrl: `${import.meta.env.BASE_URL || '/'}app-icon-512.png`,
+      artworkUrl: liveArtwork,
       isPlaying,
       durationSec,
       currentSec: audioEngine.getCurrentTimeSec(),
@@ -549,6 +621,7 @@ function AppContent() {
   }, [
     currentRecitation,
     reciterProfile.name,
+    reciterProfile.avatarUrl,
     isPlaying,
     durationSec,
     settings.playbackRate,
@@ -662,6 +735,22 @@ function AppContent() {
         settings={settings}
         onUpdateSettings={handleUpdateSettings}
         onClose={() => setOnboardingOpen(false)}
+      />
+
+      <NotificationPromptSheet
+        open={notifPromptOpen}
+        onUpdateSettings={handleUpdateSettings}
+        onFeedback={(msg, tone) => useUiStore.getState().showToast(msg, tone)}
+        onDismiss={(cooldownDays = 3) => {
+          setNotifPromptOpen(false);
+          if (cooldownDays > 0) {
+            try {
+              localStorage.setItem(NOTIF_PROMPT_DISMISSED_KEY, String(Date.now()));
+            } catch {
+              // ignore
+            }
+          }
+        }}
       />
 
       <SleepOverlay onCancelTimer={() => handleSelectSleepTimer(null)} />
