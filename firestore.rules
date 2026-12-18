@@ -1,0 +1,173 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedIfEmailProvider() {
+      return request.auth.token.firebase.sign_in_provider != 'password'
+        || request.auth.token.email_verified == true;
+    }
+
+    function roleFromDoc() {
+      return exists(/databases/$(database)/documents/roles/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/roles/$(request.auth.uid)).data.role
+        : null;
+    }
+
+    function isOwner() {
+      return isSignedIn()
+        && isVerifiedIfEmailProvider()
+        && (
+          request.auth.token.role == 'owner'
+          || roleFromDoc() == 'owner'
+        );
+    }
+
+    function isReader() {
+      return isSignedIn()
+        && isVerifiedIfEmailProvider()
+        && (
+          request.auth.token.role == 'reader'
+          || roleFromDoc() == 'reader'
+        );
+    }
+
+    function isOwnerOrReader() {
+      return isOwner() || isReader();
+    }
+
+    function isValidUserCreate(uid) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['uid', 'role'])
+        && data.uid == uid
+        && data.role == 'listener'
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 254))
+        && (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120));
+    }
+
+    function isValidRecitation(data) {
+      return data.keys().hasAll(['surahNumber', 'surahName', 'rewaya', 'audioUrl', 'duration'])
+        && data.surahNumber is int && data.surahNumber >= 1 && data.surahNumber <= 114
+        && data.surahName is string && data.surahName.size() >= 1 && data.surahName.size() <= 100
+        && data.rewaya is string && data.rewaya.size() >= 1 && data.rewaya.size() <= 120
+        && data.audioUrl is string && data.audioUrl.size() >= 8 && data.audioUrl.size() <= 2048
+        && data.duration is number && data.duration > 0 && data.duration <= 28800;
+    }
+
+    function isListenIncrementOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['listenCount'])
+        && request.resource.data.listenCount is int
+        && (
+          (!('listenCount' in resource.data) && request.resource.data.listenCount == 1)
+          || (resource.data.listenCount is int && request.resource.data.listenCount == resource.data.listenCount + 1)
+        );
+    }
+
+    // Protected role bindings managed strictly via Admin SDK / scripts/set-role.mjs
+    match /roles/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isOwner());
+      allow write: if false;
+    }
+
+    // User Profiles & Cross-Device Sync Subcollection
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isOwner());
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && isValidUserCreate(userId);
+      allow update: if isSignedIn() && (
+        (
+          request.auth.uid == userId
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.uid == resource.data.uid
+        )
+        || isOwner()
+      );
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isOwner());
+
+      match /data/{docId} {
+        allow read: if isSignedIn() && request.auth.uid == userId;
+        allow write: if isSignedIn()
+          && request.auth.uid == userId
+          && docId in ['prefs', 'bookmarks', 'history']
+          && request.resource.data.updatedAt is number;
+      }
+    }
+
+    // Public Reciter Profile & App Configuration
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isOwnerOrReader() && (docId == 'reciterProfile' || isOwner());
+    }
+
+    // Dynamic Maker Identity & Channels (managed strictly by Owner in Diwan)
+    match /appConfig/{docId} {
+      allow read: if true;
+      allow write: if isOwner()
+        && docId == 'maker'
+        && request.resource.data.makerTitle is string
+        && request.resource.data.makerTitle.size() <= 120
+        && request.resource.data.makerName is string
+        && request.resource.data.makerName.size() <= 120;
+    }
+
+    // Recitations & Versioned Timings (v2 / v3)
+    match /recitations/{recitationId} {
+      allow read: if true;
+      allow create: if isOwnerOrReader() && isValidRecitation(request.resource.data);
+      allow update: if (isOwnerOrReader() && isValidRecitation(request.resource.data))
+        || isListenIncrementOnly();
+      allow delete: if isOwnerOrReader();
+
+      match /timings/{versionId} {
+        allow read: if true;
+        allow write: if isOwnerOrReader()
+          && (request.resource.data.version == 2 || request.resource.data.version == 3)
+          && request.resource.data.segments is list
+          && request.resource.data.segments.size() <= 1200;
+      }
+    }
+
+    // Orphaned Storage Assets Queue (written on safe audio replace / delete)
+    match /orphans/{orphanId} {
+      allow read: if isOwnerOrReader();
+      allow create: if isOwnerOrReader()
+        && request.resource.data.storagePath is string
+        && request.resource.data.storagePath.size() > 0;
+      allow delete: if isOwner();
+    }
+
+    // Automated Audio Alignment Jobs
+    match /alignmentJobs/{jobId} {
+      allow read: if isOwnerOrReader();
+      allow create, update: if isOwnerOrReader()
+        && request.resource.data.recitationId is string;
+      allow delete: if isOwner();
+    }
+
+    // Notifications Broadcast
+    match /notifications/{notifId} {
+      allow read: if true;
+      allow create: if isOwnerOrReader()
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 160
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 1200;
+      allow update, delete: if isOwner();
+    }
+
+    // Audit Logs (immutable append by owner/reader; readable only by owner)
+    match /auditLogs/{logId} {
+      allow read: if isOwner();
+      allow create: if isOwnerOrReader()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.action is string
+        && request.resource.data.action.size() <= 80;
+      allow update, delete: if false;
+    }
+  }
+}
